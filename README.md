@@ -6,7 +6,7 @@ Gemini 页面「本地减负」用户脚本的工程化工作区。把单文件 
 **可构建、可校验、可回滚**的小项目：源码与产物分离，版本号单一来源，
 交付前自动跑静态测试，历史版本留快照。
 
-- 当前版本：见 `VERSION`（v1.2.0）
+- 当前版本：见 `VERSION`（v1.2.1）
 - 交付产物：`dist/gemini-focus-local.user.js`
 - 运行环境：Chrome / Edge + 篡改猴（Tampermonkey）
 

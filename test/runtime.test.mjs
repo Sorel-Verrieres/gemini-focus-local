@@ -148,6 +148,7 @@ function createDomHarness({
         scrollingElement,
         activeElement,
         createElement: (tag) => new FakeElement(tag),
+        createElementNS: (_ns, tag) => new FakeElement(tag),
         getElementById: (id) => byId.get(id) ?? null,
         querySelector: (selector) => {
             if (legacy && selector.includes('#gemini-opt-toolbar')) return new FakeElement('div');
@@ -202,9 +203,9 @@ function createDomHarness({
     function getToggle() { return getHost().shadowRoot.children.find((c) => c.id === 'toggle'); }
     function getPanel() { return getHost().shadowRoot.children.find((c) => c.tagName === 'section'); }
     function getCapsule() { return getPanel().children.find((c) => c.className === 'capsule'); }
+    function getDot() { return getCapsule().children[0]; }
     function getSettingsToggle() { return getCapsule().children[2]; }
     function getSettingsView() { return getPanel().children.find((c) => c.className === 'settings'); }
-    function getStatus() { return getPanel().children.find((c) => c.className === 'summary').textContent; }
     function getActionButtons() {
         const seg = getCapsule().children[1];
         return new Map(seg.children.map((b) => [b.textContent, b]));
@@ -256,9 +257,9 @@ function createDomHarness({
         getToggle,
         getPanel,
         getCapsule,
+        getDot,
         getSettingsToggle,
         getSettingsView,
-        getStatus,
         getActionButtons,
         getModeButtons,
         getStepper,
@@ -283,11 +284,13 @@ test('运行时：G 触发球、默认保留 2 轮、支持精简与完全卸载
     runInNewContext(body, h.context);
 
     assert.equal(h.getToggle().textContent, 'G');
+    assert.equal(h.getToggle().children.length, 0);
+    assert.equal(h.getPanel().children.some((c) => c.className === 'summary'), false);
     assert.equal(h.nodes[0].getAttribute(TOKEN), 'hidden');
     assert.equal(h.nodes[1].getAttribute(TOKEN), 'hidden');
     assert.equal(h.nodes[2].getAttribute(TOKEN), null);
     assert.equal(h.nodes[4].getAttribute(TOKEN), null);
-    assert.equal(h.getStatus(), '已收起 1 轮');
+    assert.equal(h.getDot().getAttribute('data-state'), 'active');
     assert.equal(h.getStepper().value.textContent, '2');
 
     // 重复注入幂等：不会生成第二个面板
@@ -318,7 +321,8 @@ test('运行时：设置中支持调整保留轮数与切换香港繁体中文',
     runInNewContext(body, h.context);
 
     h.getToggle().click();
-    assert.equal(h.getSettingsToggle().children[0].textContent, '🔧');
+    assert.equal(h.getSettingsToggle().children[0].tagName, 'svg');
+    assert.equal(h.getSettingsToggle().children[0].getAttribute('class'), 'wrench-icon');
     assert.equal(h.getSettingsToggle().getAttribute('aria-expanded'), 'false');
     assert.equal(h.getSettingsView().hidden, true);
 
@@ -341,7 +345,6 @@ test('运行时：设置中支持调整保留轮数与切换香港繁体中文',
 
     // 切换香港繁体中文
     h.getLangButtons().hk.click();
-    assert.equal(h.getStatus(), '已收起 3 輪');
     assert.equal(h.getDisableButton().textContent, '本頁停用');
     assert.equal(h.getLangButtons().hk.getAttribute('aria-pressed'), 'true');
 });
@@ -369,7 +372,6 @@ test('运行时：滑动窗口——上滑显示上一轮并隐藏下方多余�
     assert.equal(h.nodes[2].getAttribute(TOKEN), null);
     assert.equal(h.nodes[4].getAttribute(TOKEN), null);
     assert.equal(h.nodes[6].getAttribute(TOKEN), 'hidden');
-    assert.equal(h.getStatus(), '第 2–3 / 4 轮');
 
     // 滑回底部附近：若还在抑制窗口内（350ms）不应被立刻拉回
     h.advanceTime(100);
@@ -405,7 +407,7 @@ test('运行时：支持自动/手动模式切换，手动模式下 tick 不自�
     h.getSettingsToggle().click();
     h.getModeButtons().manual.click();
     assert.ok(h.nodes.every((n) => n.getAttribute(TOKEN) === null));
-    assert.equal(h.getStatus(), '手动模式');
+    assert.equal(h.getDot().getAttribute('data-state'), 'paused');
     assert.equal(h.getRail().rail.hidden, true);
 
     // 手动模式下 tick 不应重新收起
@@ -424,7 +426,7 @@ test('运行时：拖拽上传文件时暂缓调整，避免干扰', async () =>
     runInNewContext(body, h.context);
 
     h.emitDocEvent('dragenter');
-    assert.equal(h.getStatus(), '上传中，暂不精简');
+    assert.equal(h.getDot().getAttribute('data-state'), 'paused');
 
     h.nodes[0].removeAttribute(TOKEN);
     h.advanceTime(500);
@@ -449,7 +451,7 @@ test('运行时：检测到旧版工具栏时不隐藏任何节点', async () =>
     const h = createDomHarness({ legacy: true, messages: makeRounds(2) });
     runInNewContext(body, h.context);
     assert.ok(h.nodes.every((n) => n.getAttribute(TOKEN) === null));
-    assert.equal(h.getStatus(), '请停用旧版后刷新');
+    assert.equal(h.getDot().getAttribute('data-state'), 'paused');
 });
 
 test('运行时：未识别完整消息结构时不隐藏任何节点', async () => {
@@ -457,7 +459,7 @@ test('运行时：未识别完整消息结构时不隐藏任何节点', async ()
     const h = createDomHarness({ messages: [{ tag: 'user-query' }, { tag: 'user-query' }] });
     runInNewContext(body, h.context);
     assert.ok(h.nodes.every((n) => n.getAttribute(TOKEN) === null));
-    assert.equal(h.getStatus(), '暂无可精简对话');
+    assert.equal(h.getDot().getAttribute('data-state'), 'idle');
 });
 
 test('运行时：输入框聚焦时跳过自动扫描', async () => {
@@ -466,7 +468,7 @@ test('运行时：输入框聚焦时跳过自动扫描', async () => {
     h.document.activeElement = new h.FakeElement('textarea');
     runInNewContext(body, h.context);
     assert.ok(h.nodes.every((n) => n.getAttribute(TOKEN) === null));
-    assert.equal(h.getStatus(), '输入中，暂不精简');
+    assert.equal(h.getDot().getAttribute('data-state'), 'paused');
 });
 
 test('运行时：选区保护——旧消息内有非折叠选区时不隐藏', async () => {
@@ -509,7 +511,7 @@ test('运行时：异常自愈——扫描抛错时暂停并还原节点', async
     h.setThrowOnQueryAll(true);
     h.runNextTick();
     assert.equal(h.nodes[0].getAttribute(TOKEN), null);
-    assert.equal(h.getStatus(), '已暂停，请刷新');
+    assert.equal(h.getDot().getAttribute('data-state'), 'paused');
 });
 
 test('运行时：SPA 路由切换时还原节点、退回主视图并收起面板', async () => {
