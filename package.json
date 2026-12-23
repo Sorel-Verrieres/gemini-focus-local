@@ -1,0 +1,27 @@
+{
+  "name": "gemini-focus-local",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tampermonkey 用户脚本：Gemini 页面本地减负（隐藏旧消息节点），无网络请求、不改输入框。",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node build/build.mjs",
+    "check": "node build/build.mjs --check",
+    "test": "node --test test/domain.test.mjs test/static.test.mjs test/runtime.test.mjs",
+    "verify": "npm run check && npm run test",
+    "backup": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/backup.ps1",
+    "release": "npm run verify && npm run backup"
+  },
+  "files": [
+    "dist/"
+  ],
+  "author": "Sorel-Verrieres",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Sorel-Verrieres/gemini-focus-local.git"
+  },
+  "license": "GPL-3.0-or-later"
+}

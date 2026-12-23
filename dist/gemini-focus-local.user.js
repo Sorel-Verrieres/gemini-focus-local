@@ -1,0 +1,880 @@
+// ==UserScript==
+// @name         Gemini Focus Local
+// @namespace    local.matrix.gemini.focus
+// @version      1.0.0
+// @description  精简显示长对话中的较早内容，支持逐轮展开，轻巧安静。
+// @author       Sorel-Verrieres
+// @license      GPL-3.0-or-later
+// @homepageURL  https://github.com/Sorel-Verrieres/gemini-focus-local
+// @match        https://gemini.google.com/*
+// @run-at       document-idle
+// @noframes
+// @grant        none
+// ==/UserScript==
+(() => {
+    'use strict';
+
+    const HOST_ID = 'matrix-gemini-focus-v3';
+    const TOKEN = 'data-matrix-gemini-focus-v3';
+    const MESSAGE_SELECTOR = 'user-query,model-response';
+    const LEGACY_SELECTOR = '#gemini-opt-toolbar,#matrix-gemini-safe-v2';
+    const INTERVAL_MS = 3000;
+    const MAX_IDLE_INTERVAL_MS = 6000;
+    const IDLE_BACKOFF_TICKS = 3;
+    const DEFAULT_KEEP_ROUNDS = 2;
+    const WARMUP_MS = 600;
+    const SCROLL_THROTTLE_MS = 120;
+    const SCROLL_COOLDOWN_MS = 450;
+    const TOP_EXPAND_PX = 120;
+    const BOTTOM_COLLAPSE_PX = 180;
+    const DRAG_PAUSE_MS = 2500;
+    const VERSION = '1.0.0';
+
+    const I18N = {
+        'zh-Hans': {
+            title: '对话精简',
+            toggleTitle: '对话精简',
+            panelLabel: '对话精简',
+            settings: '设置',
+            back: '返回',
+            collapse: '精简',
+            expandAll: '全部',
+            disable: '本页关闭',
+            roundsLabel: '保留轮数',
+            langLabel: '语言',
+            minusTitle: '减少一轮',
+            plusTitle: '增加一轮',
+            badgeActive: '运行中',
+            badgePaused: '已暂停',
+            badgeIdle: '已全部显示',
+            legacy: '请停用旧版后刷新',
+            empty: '暂无可精简对话',
+            pausedEditing: '输入中，暂不精简',
+            pausedUpload: '上传中，暂不精简',
+            pausedManual: '已显示全部',
+            pausedError: '已暂停，请刷新',
+            actionError: '操作未完成',
+            hiddenRounds: (n) => `已收起 ${n} 轮`,
+            windowRange: (from, to, total) => `第 ${from}–${to} / ${total} 轮`,
+            allShown: (total) => `共 ${total} 轮，已全部显示`,
+        },
+        'zh-HK': {
+            title: '對話精簡',
+            toggleTitle: '對話精簡',
+            panelLabel: '對話精簡',
+            settings: '設定',
+            back: '返回',
+            collapse: '精簡',
+            expandAll: '全部',
+            disable: '本頁關閉',
+            roundsLabel: '保留輪數',
+            langLabel: '語言',
+            minusTitle: '減少一輪',
+            plusTitle: '增加一輪',
+            badgeActive: '運行中',
+            badgePaused: '已暫停',
+            badgeIdle: '已全部顯示',
+            legacy: '請停用舊版後重新整理',
+            empty: '暫無可精簡對話',
+            pausedEditing: '輸入中，暫不精簡',
+            pausedUpload: '上傳中，暫不精簡',
+            pausedManual: '已顯示全部',
+            pausedError: '已暫停，請重新整理',
+            actionError: '操作未完成',
+            hiddenRounds: (n) => `已收起 ${n} 輪`,
+            windowRange: (from, to, total) => `第 ${from}–${to} / ${total} 輪`,
+            allShown: (total) => `共 ${total} 輪，已全部顯示`,
+        },
+    };
+
+    const EDITABLE_SELECTOR = 'textarea,input,[role="textbox"]';
+    const PROTECTED_DESCENDANT_SELECTOR = 'textarea,[contenteditable="true"],input[type="file"],progress,[role="progressbar"],[aria-busy="true"]';
+    const MAX_SHADOW_DEPTH = 10;
+
+    function getDeepActiveElement(doc) {
+        let el = doc?.activeElement ?? null;
+        let depth = 0;
+        while (el && el.shadowRoot && el.shadowRoot.activeElement && depth < MAX_SHADOW_DEPTH) {
+            el = el.shadowRoot.activeElement;
+            depth += 1;
+        }
+        return el;
+    }
+
+    function isUserEditing(doc) {
+        const el = getDeepActiveElement(doc);
+        return Boolean(
+            el && (
+                el.isContentEditable
+                || (typeof el.matches === 'function' && el.matches(EDITABLE_SELECTOR))
+            ),
+        );
+    }
+
+    function collectTopLevelMessages(doc) {
+        return [...doc.querySelectorAll(MESSAGE_SELECTOR)]
+            .filter((n) => !n.parentElement?.closest(MESSAGE_SELECTOR));
+    }
+
+    function groupRounds(messages) {
+        const rounds = [];
+        let current = [];
+        for (const node of messages) {
+            if (node.matches('user-query')) {
+                if (current.length) rounds.push(current);
+                current = [node];
+            } else {
+                current.push(node);
+            }
+        }
+        if (current.length) rounds.push(current);
+        return rounds;
+    }
+
+    function isNodeProtected(node, activeEl, selection) {
+        if (activeEl && node.contains(activeEl)) return true;
+        if (node.querySelector(PROTECTED_DESCENDANT_SELECTOR)) return true;
+        if (
+            selection
+            && !selection.isCollapsed
+            && (node.contains(selection.anchorNode) || node.contains(selection.focusNode))
+        ) {
+            return true;
+        }
+        return false;
+    }
+
+    function computeHidePlan({
+        messages,
+        keepRounds,
+        windowOffset = 0,
+        legacyDetected,
+        activeEl,
+        selection,
+    }) {
+        if (legacyDetected) {
+            return {
+                kind: 'legacy',
+                totalRounds: 0,
+                windowStart: 0,
+                windowEnd: 0,
+                windowOffset: 0,
+                hiddenRoundCount: 0,
+                desiredToHide: new Set(),
+            };
+        }
+        const users = messages.filter((n) => n.matches('user-query'));
+        const hasModel = messages.some((n) => n.matches('model-response'));
+        if (!users.length || !hasModel) {
+            return {
+                kind: 'empty',
+                totalRounds: 0,
+                windowStart: 0,
+                windowEnd: 0,
+                windowOffset: 0,
+                hiddenRoundCount: 0,
+                desiredToHide: new Set(),
+            };
+        }
+        const rounds = groupRounds(messages);
+        const totalRounds = rounds.length;
+        const maxOffset = Math.max(0, totalRounds - keepRounds);
+        const clampedOffset = Math.min(Math.max(0, windowOffset), maxOffset);
+        const windowEnd = totalRounds - clampedOffset;
+        const windowStart = Math.max(0, windowEnd - keepRounds);
+        const candidates = [
+            ...rounds.slice(0, windowStart),
+            ...rounds.slice(windowEnd),
+        ].flat();
+        const desiredToHide = new Set(
+            candidates.filter((node) => !isNodeProtected(node, activeEl, selection)),
+        );
+        return {
+            kind: 'ready',
+            totalRounds,
+            windowStart,
+            windowEnd,
+            windowOffset: clampedOffset,
+            hiddenRoundCount: totalRounds - (windowEnd - windowStart),
+            desiredToHide,
+        };
+    }
+
+    function computeScrollAction({
+        scrollTop,
+        scrollHeight,
+        clientHeight,
+        deltaY,
+        windowStart,
+        windowOffset,
+        topThreshold,
+        bottomThreshold,
+    }) {
+        if (deltaY < 0 && scrollTop <= topThreshold && windowStart > 0) {
+            return 'prev';
+        }
+        if (
+            deltaY > 0
+            && (scrollHeight - scrollTop - clientHeight) <= bottomThreshold
+            && windowOffset > 0
+        ) {
+            return 'next';
+        }
+        return 'none';
+    }
+
+    function createController({ doc, win, onViewModel }) {
+        const pageStyle = doc.createElement('style');
+        pageStyle.textContent = `[${TOKEN}="hidden"]{display:none!important}`;
+        (doc.head || doc.documentElement).append(pageStyle);
+
+        const changed = new Map();
+        const lastScrollTopByTarget = new WeakMap();
+        let active = true;
+        let keepRounds = DEFAULT_KEEP_ROUNDS;
+        let windowOffset = 0;
+        let lang = 'zh-Hans';
+        let route = win.location.href;
+        let stopped = false;
+        let timer = null;
+        let warmupTimer = null;
+        let idleTicks = 0;
+        let lastScrollHandledAt = 0;
+        let lastScrollStepAt = 0;
+        let dragPauseUntil = 0;
+        let lastWindowStart = 0;
+        let lastSnapshotKey = '';
+        let lastFirstMsg = null;
+        let lastLastMsg = null;
+        let lastViewState = { state: 'idle', summaryKey: 'empty', args: [], totalRounds: 0 };
+
+        function t() {
+            return I18N[lang] || I18N['zh-Hans'];
+        }
+
+        function pruneDisconnected() {
+            let pruned = false;
+            for (const node of [...changed.keys()]) {
+                if (node.isConnected === false) {
+                    changed.delete(node);
+                    pruned = true;
+                }
+            }
+            return pruned;
+        }
+
+        function restoreNode(node, old) {
+            if (node.isConnected === false) return;
+            if (node.getAttribute(TOKEN) === 'hidden') {
+                if (old === null) node.removeAttribute(TOKEN);
+                else node.setAttribute(TOKEN, old);
+            }
+        }
+
+        function restoreAll() {
+            pruneDisconnected();
+            for (const [node, old] of changed) restoreNode(node, old);
+            changed.clear();
+        }
+
+        function hasLegacy() {
+            return Boolean(doc.querySelector(LEGACY_SELECTOR));
+        }
+
+        function formatSummary(summaryKey, args) {
+            const copy = t();
+            const entry = copy[summaryKey];
+            if (typeof entry === 'function') return entry(...args);
+            return entry || '';
+        }
+
+        function buildViewModel({ state, summaryKey, args = [], totalRounds = 0, resetPanel = false }) {
+            const copy = t();
+            const badgeText = state === 'active'
+                ? copy.badgeActive
+                : (state === 'paused' ? copy.badgePaused : copy.badgeIdle);
+            return {
+                lang,
+                copy,
+                state,
+                badgeText,
+                summary: formatSummary(summaryKey, args),
+                keepRounds,
+                canDecrease: keepRounds > 1,
+                canIncrease: totalRounds === 0 || keepRounds < totalRounds,
+                version: VERSION,
+                resetPanel,
+            };
+        }
+
+        function emit(payload) {
+            lastViewState = {
+                state: payload.state,
+                summaryKey: payload.summaryKey,
+                args: payload.args || [],
+                totalRounds: payload.totalRounds || 0,
+            };
+            if (typeof onViewModel === 'function') {
+                onViewModel(buildViewModel(payload));
+            }
+        }
+
+        function resetIdle() {
+            idleTicks = 0;
+            lastSnapshotKey = '';
+        }
+
+        function scheduleTick() {
+            if (stopped) return;
+            clearTimeout(timer);
+            const delay = idleTicks >= IDLE_BACKOFF_TICKS ? MAX_IDLE_INTERVAL_MS : INTERVAL_MS;
+            timer = win.setTimeout(tick, delay);
+        }
+
+        function scheduleWarmup() {
+            if (stopped) return;
+            clearTimeout(warmupTimer);
+            warmupTimer = win.setTimeout(() => {
+                warmupTimer = null;
+                if (!stopped && !doc.hidden && !isUserEditing(doc) && Date.now() >= dragPauseUntil) {
+                    resetIdle();
+                    safeApply();
+                }
+            }, WARMUP_MS);
+        }
+
+        function apply({ force = false } = {}) {
+            if (stopped || !active) return;
+            const pruned = pruneDisconnected();
+            const messages = collectTopLevelMessages(doc);
+            const firstMsg = messages[0] ?? null;
+            const lastMsg = messages[messages.length - 1] ?? null;
+            const legacyDetected = hasLegacy();
+            const activeEl = getDeepActiveElement(doc);
+            const selection = typeof win.getSelection === 'function' ? win.getSelection() : null;
+            const hasSelection = Boolean(selection && !selection.isCollapsed);
+            const snapshotKey = `${messages.length}:${keepRounds}:${windowOffset}:${active}:${lang}:${legacyDetected}:${hasSelection}`;
+
+            if (
+                !force
+                && !pruned
+                && !hasSelection
+                && snapshotKey === lastSnapshotKey
+                && firstMsg === lastFirstMsg
+                && lastMsg === lastLastMsg
+            ) {
+                idleTicks += 1;
+                return;
+            }
+
+            const plan = computeHidePlan({
+                messages,
+                keepRounds,
+                windowOffset,
+                legacyDetected,
+                activeEl,
+                selection,
+            });
+
+            lastSnapshotKey = `${messages.length}:${keepRounds}:${plan.windowOffset}:${active}:${lang}:${legacyDetected}:${hasSelection}`;
+            lastFirstMsg = firstMsg;
+            lastLastMsg = lastMsg;
+            idleTicks = 0;
+
+            if (plan.kind === 'legacy') {
+                windowOffset = 0;
+                lastWindowStart = 0;
+                restoreAll();
+                emit({ state: 'paused', summaryKey: 'legacy', totalRounds: 0 });
+                return;
+            }
+            if (plan.kind === 'empty') {
+                windowOffset = 0;
+                lastWindowStart = 0;
+                restoreAll();
+                emit({ state: 'idle', summaryKey: 'empty', totalRounds: 0 });
+                return;
+            }
+
+            windowOffset = plan.windowOffset;
+            lastWindowStart = plan.windowStart;
+
+            for (const [node, old] of changed) {
+                if (!plan.desiredToHide.has(node)) {
+                    restoreNode(node, old);
+                    changed.delete(node);
+                }
+            }
+            for (const node of plan.desiredToHide) {
+                if (!changed.has(node)) {
+                    changed.set(node, node.getAttribute(TOKEN));
+                    node.setAttribute(TOKEN, 'hidden');
+                }
+            }
+
+            if (changed.size > 0) {
+                if (windowOffset > 0) {
+                    emit({
+                        state: 'active',
+                        summaryKey: 'windowRange',
+                        args: [plan.windowStart + 1, plan.windowEnd, plan.totalRounds],
+                        totalRounds: plan.totalRounds,
+                    });
+                } else {
+                    emit({
+                        state: 'active',
+                        summaryKey: 'hiddenRounds',
+                        args: [plan.hiddenRoundCount],
+                        totalRounds: plan.totalRounds,
+                    });
+                }
+            } else {
+                emit({
+                    state: 'idle',
+                    summaryKey: 'allShown',
+                    args: [plan.totalRounds],
+                    totalRounds: plan.totalRounds,
+                });
+            }
+        }
+
+        function safeApply(options) {
+            try {
+                apply(options);
+            } catch (_err) {
+                active = false;
+                restoreAll();
+                emit({ state: 'paused', summaryKey: 'pausedError', totalRounds: 0 });
+            }
+        }
+
+        function handleRouteChange() {
+            if (stopped || win.location.href === route) return;
+            restoreAll();
+            windowOffset = 0;
+            lastWindowStart = 0;
+            route = win.location.href;
+            resetIdle();
+            emit({ state: 'idle', summaryKey: 'empty', totalRounds: 0, resetPanel: true });
+            scheduleWarmup();
+        }
+
+        function resolveScrollTarget(rawTarget) {
+            const isRoot = !rawTarget || rawTarget === doc || rawTarget === doc.documentElement || rawTarget === doc.body;
+            if (isRoot) {
+                return doc.scrollingElement || doc.documentElement || doc.body || null;
+            }
+            if (typeof rawTarget.contains !== 'function') return null;
+            const firstMessage = collectTopLevelMessages(doc)[0];
+            if (!firstMessage || !rawTarget.contains(firstMessage)) return null;
+            return rawTarget;
+        }
+
+        function onScroll(event) {
+            if (stopped || !active || doc.hidden || isUserEditing(doc)) return;
+            const now = Date.now();
+            if (now < dragPauseUntil || now - lastScrollHandledAt < SCROLL_THROTTLE_MS) return;
+            lastScrollHandledAt = now;
+
+            const target = resolveScrollTarget(event?.target);
+            if (!target) return;
+
+            const scrollTop = Number(target.scrollTop) || 0;
+            const scrollHeight = Number(target.scrollHeight) || 0;
+            const clientHeight = Number(target.clientHeight) || 0;
+            const prev = lastScrollTopByTarget.get(target);
+            lastScrollTopByTarget.set(target, scrollTop);
+            if (prev === undefined) return;
+
+            const deltaY = scrollTop - prev;
+            if (deltaY === 0 || now - lastScrollStepAt < SCROLL_COOLDOWN_MS) return;
+
+            const action = computeScrollAction({
+                scrollTop,
+                scrollHeight,
+                clientHeight,
+                deltaY,
+                windowStart: lastWindowStart,
+                windowOffset,
+                topThreshold: TOP_EXPAND_PX,
+                bottomThreshold: BOTTOM_COLLAPSE_PX,
+            });
+
+            if (action === 'prev') {
+                windowOffset += 1;
+                lastScrollStepAt = now;
+                resetIdle();
+                safeApply({ force: true });
+            } else if (action === 'next') {
+                windowOffset = Math.max(0, windowOffset - 1);
+                lastScrollStepAt = now;
+                resetIdle();
+                safeApply({ force: true });
+            }
+        }
+
+        function onDragActivity() {
+            if (stopped) return;
+            dragPauseUntil = Date.now() + DRAG_PAUSE_MS;
+            resetIdle();
+            emit({
+                state: 'paused',
+                summaryKey: 'pausedUpload',
+                totalRounds: groupRounds(collectTopLevelMessages(doc)).length,
+            });
+        }
+
+        function onVisibilityChange() {
+            if (!stopped && !doc.hidden) {
+                resetIdle();
+                scheduleWarmup();
+            }
+        }
+
+        function collapseOld() {
+            windowOffset = 0;
+            active = true;
+            resetIdle();
+            safeApply({ force: true });
+        }
+
+        function expandAll() {
+            try {
+                active = false;
+                windowOffset = 0;
+                lastWindowStart = 0;
+                restoreAll();
+                resetIdle();
+                const totalRounds = groupRounds(collectTopLevelMessages(doc)).length;
+                emit({ state: 'paused', summaryKey: 'pausedManual', totalRounds });
+            } catch (_err) {
+                emit({ state: 'paused', summaryKey: 'actionError', totalRounds: 0 });
+            }
+        }
+
+        function stepRounds(delta) {
+            try {
+                const totalRounds = groupRounds(collectTopLevelMessages(doc)).length;
+                if (delta < 0) {
+                    keepRounds = Math.max(1, keepRounds + delta);
+                } else {
+                    const next = keepRounds + delta;
+                    keepRounds = totalRounds > 0 ? Math.min(totalRounds, next) : next;
+                }
+                const maxOffset = totalRounds > 0 ? Math.max(0, totalRounds - keepRounds) : 0;
+                windowOffset = Math.min(windowOffset, maxOffset);
+                active = true;
+                resetIdle();
+                safeApply({ force: true });
+            } catch (_err) {
+                emit({ state: 'paused', summaryKey: 'actionError', totalRounds: 0 });
+            }
+        }
+
+        function setLang(nextLang) {
+            lang = nextLang === 'zh-HK' ? 'zh-HK' : 'zh-Hans';
+            resetIdle();
+            emit(lastViewState);
+        }
+
+        function tick() {
+            if (stopped) return;
+            handleRouteChange();
+            if (!doc.hidden && !isUserEditing(doc) && Date.now() >= dragPauseUntil) {
+                safeApply();
+            }
+            scheduleTick();
+        }
+
+        function start() {
+            doc.addEventListener('scroll', onScroll, { capture: true, passive: true });
+            doc.addEventListener('dragenter', onDragActivity, { passive: true });
+            doc.addEventListener('drop', onDragActivity, { passive: true });
+            doc.addEventListener('visibilitychange', onVisibilityChange);
+            if (typeof win.addEventListener === 'function') {
+                win.addEventListener('popstate', handleRouteChange);
+                win.addEventListener('hashchange', handleRouteChange);
+            }
+
+            if (!isUserEditing(doc)) safeApply({ force: true });
+            else emit({ state: 'paused', summaryKey: 'pausedEditing', totalRounds: 0 });
+            scheduleTick();
+        }
+
+        function destroy() {
+            stopped = true;
+            clearTimeout(timer);
+            clearTimeout(warmupTimer);
+            doc.removeEventListener('scroll', onScroll, { capture: true });
+            doc.removeEventListener('dragenter', onDragActivity);
+            doc.removeEventListener('drop', onDragActivity);
+            doc.removeEventListener('visibilitychange', onVisibilityChange);
+            if (typeof win.removeEventListener === 'function') {
+                win.removeEventListener('popstate', handleRouteChange);
+                win.removeEventListener('hashchange', handleRouteChange);
+            }
+            restoreAll();
+            pageStyle.remove();
+        }
+
+        return { collapseOld, expandAll, stepRounds, setLang, start, destroy };
+    }
+
+    const PANEL_CSS = [
+        ':host{--bg:rgba(28,30,34,.88);--surface:rgba(255,255,255,.07);--surface-hover:rgba(255,255,255,.13);--border:rgba(255,255,255,.12);--text:#f2f4f7;--muted:#98a2b3;--accent:#8ab4f8;--accent-bg:rgba(138,180,248,.18);--accent-border:rgba(138,180,248,.4);--ok:#6dd58c;--warn:#fdd663;--danger:#f28b82;--danger-bg:rgba(242,139,130,.12);--shadow:0 12px 36px rgba(0,0,0,.42);font:12px/1.4 system-ui,-apple-system,"SF Pro Text","Segoe UI","PingFang HK","Microsoft YaHei UI",sans-serif;color:var(--text);-webkit-font-smoothing:antialiased}',
+        '@media (prefers-color-scheme:light){:host{--bg:rgba(255,255,255,.88);--surface:rgba(15,23,42,.05);--surface-hover:rgba(15,23,42,.09);--border:rgba(15,23,42,.1);--text:#1d1d1f;--muted:#6e6e73;--accent:#0b57d0;--accent-bg:rgba(11,87,208,.1);--accent-border:rgba(11,87,208,.28);--ok:#1e8e3e;--warn:#c56a00;--danger:#d93025;--danger-bg:rgba(217,48,37,.08);--shadow:0 12px 32px rgba(15,23,42,.15)}}',
+        '*,*::before,*::after{box-sizing:border-box}',
+        '@keyframes gfl-in{from{opacity:0;transform:translateY(-47%) scale(.96)}to{opacity:1;transform:translateY(-50%) scale(1)}}',
+        '#toggle{position:relative;width:34px;height:34px;padding:0;border-radius:50%;background:var(--bg);color:var(--text);border:1px solid var(--border);box-shadow:var(--shadow);backdrop-filter:blur(16px);font:600 13px/1 system-ui,-apple-system,"SF Pro Display","Segoe UI",sans-serif;opacity:.48;cursor:pointer;transition:opacity .16s,background .16s,border-color .16s,transform .12s}',
+        '#toggle:hover,#toggle:focus-visible,#toggle[aria-expanded="true"]{opacity:1;background:var(--surface-hover);border-color:var(--accent-border);outline:none}',
+        '#toggle:active{transform:scale(.94)}',
+        '.badge-dot{position:absolute;right:1px;top:1px;width:7px;height:7px;border-radius:50%;background:var(--muted);border:1.5px solid var(--bg);transition:background .18s}',
+        '.badge-dot[data-state="active"]{background:var(--ok)}',
+        '.badge-dot[data-state="paused"]{background:var(--warn)}',
+        'section{position:absolute;right:44px;top:50%;transform:translateY(-50%);width:216px;padding:12px;background:var(--bg);backdrop-filter:blur(20px);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);animation:gfl-in .15s ease-out}',
+        'section[hidden],[hidden]{display:none}',
+        'header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:9px;margin-bottom:10px;border-bottom:1px solid var(--border)}',
+        '.title{font-size:12.5px;font-weight:600;letter-spacing:.01em}',
+        'button{background:var(--surface);color:var(--text);border:1px solid var(--border);cursor:pointer;font:inherit;white-space:nowrap;transition:background .15s,border-color .15s,color .15s,opacity .15s}',
+        'button:hover:not(:disabled),button:focus-visible:not(:disabled){background:var(--surface-hover);outline:none}',
+        'button:disabled{opacity:.35;cursor:not-allowed}',
+        '.icon-btn{width:26px;height:26px;padding:0;border-radius:50%;border-color:transparent;background:transparent;color:var(--muted);font-size:14px;line-height:1;display:flex;align-items:center;justify-content:center}',
+        '.icon-btn:hover:not(:disabled),.icon-btn:focus-visible:not(:disabled){background:var(--surface);color:var(--text)}',
+        '.actions{display:grid;grid-template-columns:1fr 1fr;gap:6px}',
+        '.actions button{padding:8px;border-radius:10px;font-size:12px}',
+        '.actions button.primary{background:var(--accent-bg);color:var(--accent);border-color:var(--accent-border);font-weight:500}',
+        '.summary{margin:9px 0 0;font-size:11.5px;line-height:1.4;color:var(--muted);text-align:center}',
+        '.settings{display:flex;flex-direction:column;gap:8px}',
+        '.row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:10px;background:var(--surface);border:1px solid var(--border);font-size:11.5px}',
+        '.stepper{display:flex;align-items:center;gap:6px}',
+        '.stepper button{width:24px;height:24px;padding:0;border-radius:50%;line-height:1;font-size:13px}',
+        '.stepper span{min-width:16px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}',
+        '.seg{display:flex;padding:2px;border-radius:8px;background:var(--bg);border:1px solid var(--border);gap:2px}',
+        '.seg button{padding:3px 8px;border:none;border-radius:6px;background:transparent;color:var(--muted);font-size:11px}',
+        '.seg button[aria-pressed="true"]{background:var(--accent-bg);color:var(--accent);font-weight:500}',
+        '.settings-foot{display:flex;align-items:center;justify-content:space-between;padding-top:2px}',
+        '.danger{padding:3px 7px;border-radius:7px;border-color:transparent;background:transparent;font-size:11px;color:var(--muted)}',
+        '.danger:hover:not(:disabled){background:var(--danger-bg);color:var(--danger)}',
+        '.ver{font-size:10.5px;color:var(--muted);opacity:.8}',
+        '@media (prefers-reduced-motion:reduce){section{animation:none}#toggle,button,.badge-dot{transition:none}}',
+    ].join('');
+
+    function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRounds, onSetLang, onDisable }) {
+        const host = doc.createElement('div');
+        host.id = hostId;
+        host.style.cssText = 'position:fixed;right:12px;top:45%;z-index:2147483647';
+
+        const root = host.attachShadow({ mode: 'open' });
+        const css = doc.createElement('style');
+        css.textContent = PANEL_CSS;
+
+        const initialCopy = I18N['zh-Hans'];
+        let inSettings = false;
+        let lastCopy = initialCopy;
+
+        const toggle = doc.createElement('button');
+        toggle.id = 'toggle';
+        toggle.textContent = 'G';
+        toggle.title = initialCopy.toggleTitle;
+        toggle.setAttribute('aria-label', initialCopy.toggleTitle);
+        toggle.setAttribute('aria-expanded', 'false');
+        const toggleDot = doc.createElement('span');
+        toggleDot.className = 'badge-dot';
+        toggleDot.setAttribute('data-state', 'idle');
+        toggle.append(toggleDot);
+
+        const panel = doc.createElement('section');
+        panel.hidden = true;
+        panel.setAttribute('aria-label', initialCopy.panelLabel);
+
+        const header = doc.createElement('header');
+        const title = doc.createElement('span');
+        title.className = 'title';
+        title.textContent = initialCopy.title;
+        const settingsBtn = doc.createElement('button');
+        settingsBtn.className = 'icon-btn';
+        settingsBtn.textContent = '⚙';
+        settingsBtn.title = initialCopy.settings;
+        settingsBtn.setAttribute('aria-label', initialCopy.settings);
+        settingsBtn.setAttribute('aria-expanded', 'false');
+        header.append(title, settingsBtn);
+
+        const mainView = doc.createElement('div');
+        mainView.className = 'main';
+        const actions = doc.createElement('div');
+        actions.className = 'actions';
+        const collapseBtn = doc.createElement('button');
+        collapseBtn.className = 'primary';
+        collapseBtn.textContent = initialCopy.collapse;
+        collapseBtn.addEventListener('click', () => onCollapse());
+        const expandBtn = doc.createElement('button');
+        expandBtn.textContent = initialCopy.expandAll;
+        expandBtn.addEventListener('click', () => onExpandAll());
+        actions.append(collapseBtn, expandBtn);
+        const summary = doc.createElement('p');
+        summary.className = 'summary';
+        mainView.append(actions, summary);
+
+        const settingsView = doc.createElement('div');
+        settingsView.className = 'settings';
+        settingsView.hidden = true;
+
+        const roundsRow = doc.createElement('div');
+        roundsRow.className = 'row';
+        const roundsLabel = doc.createElement('span');
+        roundsLabel.textContent = initialCopy.roundsLabel;
+        const stepper = doc.createElement('div');
+        stepper.className = 'stepper';
+        const minusBtn = doc.createElement('button');
+        minusBtn.textContent = '−';
+        minusBtn.title = initialCopy.minusTitle;
+        minusBtn.setAttribute('aria-label', initialCopy.minusTitle);
+        minusBtn.addEventListener('click', () => onStepRounds(-1));
+        const roundsValue = doc.createElement('span');
+        const plusBtn = doc.createElement('button');
+        plusBtn.textContent = '+';
+        plusBtn.title = initialCopy.plusTitle;
+        plusBtn.setAttribute('aria-label', initialCopy.plusTitle);
+        plusBtn.addEventListener('click', () => onStepRounds(1));
+        stepper.append(minusBtn, roundsValue, plusBtn);
+        roundsRow.append(roundsLabel, stepper);
+
+        const langRow = doc.createElement('div');
+        langRow.className = 'row';
+        const langLabel = doc.createElement('span');
+        langLabel.textContent = initialCopy.langLabel;
+        const seg = doc.createElement('div');
+        seg.className = 'seg';
+        const hansBtn = doc.createElement('button');
+        hansBtn.textContent = '简体';
+        hansBtn.setAttribute('aria-pressed', 'true');
+        hansBtn.addEventListener('click', () => onSetLang('zh-Hans'));
+        const hkBtn = doc.createElement('button');
+        hkBtn.textContent = '繁體';
+        hkBtn.setAttribute('aria-pressed', 'false');
+        hkBtn.addEventListener('click', () => onSetLang('zh-HK'));
+        seg.append(hansBtn, hkBtn);
+        langRow.append(langLabel, seg);
+
+        const settingsFoot = doc.createElement('div');
+        settingsFoot.className = 'settings-foot';
+        const disableBtn = doc.createElement('button');
+        disableBtn.className = 'danger';
+        disableBtn.textContent = initialCopy.disable;
+        disableBtn.addEventListener('click', () => onDisable());
+        const verLabel = doc.createElement('span');
+        verLabel.className = 'ver';
+        verLabel.textContent = `v${VERSION}`;
+        settingsFoot.append(disableBtn, verLabel);
+
+        settingsView.append(roundsRow, langRow, settingsFoot);
+        panel.append(header, mainView, settingsView);
+        root.append(css, toggle, panel);
+        doc.body.append(host);
+
+        function syncSettingsButton() {
+            const label = inSettings ? lastCopy.back : lastCopy.settings;
+            settingsBtn.textContent = inSettings ? '←' : '⚙';
+            settingsBtn.title = label;
+            settingsBtn.setAttribute('aria-label', label);
+            settingsBtn.setAttribute('aria-expanded', String(inSettings));
+        }
+
+        function setSettingsOpen(value) {
+            inSettings = Boolean(value);
+            mainView.hidden = inSettings;
+            settingsView.hidden = !inSettings;
+            syncSettingsButton();
+        }
+
+        function setOpen(value) {
+            panel.hidden = !value;
+            toggle.setAttribute('aria-expanded', String(value));
+        }
+
+        toggle.addEventListener('click', () => setOpen(panel.hidden));
+        settingsBtn.addEventListener('click', () => setSettingsOpen(!inSettings));
+
+        function onPanelKey(e) {
+            if (e.key === 'Escape' && !panel.hidden) {
+                setOpen(false);
+                toggle.focus();
+            }
+        }
+        panel.addEventListener('keydown', onPanelKey);
+
+        function outside(e) {
+            if (!e.composedPath().includes(host)) setOpen(false);
+        }
+        doc.addEventListener('click', outside);
+
+        function render(vm) {
+            lastCopy = vm.copy;
+            toggle.title = vm.copy.toggleTitle;
+            toggle.setAttribute('aria-label', vm.copy.toggleTitle);
+            panel.setAttribute('aria-label', vm.copy.panelLabel);
+            title.textContent = vm.copy.title;
+            syncSettingsButton();
+            collapseBtn.textContent = vm.copy.collapse;
+            expandBtn.textContent = vm.copy.expandAll;
+            roundsLabel.textContent = vm.copy.roundsLabel;
+            langLabel.textContent = vm.copy.langLabel;
+            minusBtn.title = vm.copy.minusTitle;
+            minusBtn.setAttribute('aria-label', vm.copy.minusTitle);
+            plusBtn.title = vm.copy.plusTitle;
+            plusBtn.setAttribute('aria-label', vm.copy.plusTitle);
+            disableBtn.textContent = vm.copy.disable;
+
+            summary.textContent = vm.summary;
+            toggleDot.setAttribute('data-state', vm.state);
+            roundsValue.textContent = String(vm.keepRounds);
+            minusBtn.disabled = !vm.canDecrease;
+            plusBtn.disabled = !vm.canIncrease;
+            hansBtn.setAttribute('aria-pressed', String(vm.lang === 'zh-Hans'));
+            hkBtn.setAttribute('aria-pressed', String(vm.lang === 'zh-HK'));
+            verLabel.textContent = `v${vm.version}`;
+
+            if (vm.resetPanel) {
+                setSettingsOpen(false);
+                setOpen(false);
+            }
+        }
+
+        function destroy() {
+            panel.removeEventListener('keydown', onPanelKey);
+            doc.removeEventListener('click', outside);
+            host.remove();
+        }
+
+        return { render, destroy };
+    }
+
+    const id = HOST_ID;
+    if(document.getElementById(id))return;
+
+    function mount() {
+        if (document.getElementById(id) || !document.body) return;
+        let controller;
+        const ui = createPanelUI({
+            doc: document,
+            hostId: id,
+            onCollapse: () => controller.collapseOld(),
+            onExpandAll: () => controller.expandAll(),
+            onStepRounds: (delta) => controller.stepRounds(delta),
+            onSetLang: (lang) => controller.setLang(lang),
+            onDisable: () => {
+                controller.destroy();
+                ui.destroy();
+            },
+        });
+        controller = createController({
+            doc: document,
+            win: window,
+            onViewModel: (vm) => ui.render(vm),
+        });
+        controller.start();
+    }
+
+    if (document.body) mount();
+    else document.addEventListener('DOMContentLoaded', mount, { once: true });
+})();

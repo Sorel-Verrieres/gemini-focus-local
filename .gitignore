@@ -1,0 +1,19 @@
+# 忽略规则：本仓库只追踪源码、构建脚本、文档和 dist 交付产物。
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+
+# 本地临时文件
+/tmp/
+*.tmp
+*.bak
+*~
+
+# 备份目录内容（快照本身是本地档案，不进 git；manifest 也不进）
+/backups/*
+!/backups/.gitkeep
+
+# 编辑器
+.vscode/
+.idea/
