@@ -8,6 +8,8 @@ import {
     WARMUP_MS,
     SCROLL_THROTTLE_MS,
     SCROLL_COOLDOWN_MS,
+    SCROLL_SUPPRESS_MS,
+    MIN_SCROLL_DELTA_PX,
     TOP_EXPAND_PX,
     BOTTOM_COLLAPSE_PX,
     DRAG_PAUSE_MS,
@@ -30,6 +32,7 @@ export function createController({ doc, win, onViewModel }) {
 
     const changed = new Map();
     const lastScrollTopByTarget = new WeakMap();
+    let mode = 'auto';
     let active = true;
     let keepRounds = DEFAULT_KEEP_ROUNDS;
     let windowOffset = 0;
@@ -41,12 +44,21 @@ export function createController({ doc, win, onViewModel }) {
     let idleTicks = 0;
     let lastScrollHandledAt = 0;
     let lastScrollStepAt = 0;
+    let ignoreScrollUntil = 0;
     let dragPauseUntil = 0;
     let lastWindowStart = 0;
     let lastSnapshotKey = '';
     let lastFirstMsg = null;
     let lastLastMsg = null;
-    let lastViewState = { state: 'idle', summaryKey: 'empty', args: [], totalRounds: 0 };
+    let lastViewState = {
+        state: 'idle',
+        summaryKey: 'empty',
+        args: [],
+        totalRounds: 0,
+        windowStart: 0,
+        windowEnd: 0,
+        hiddenRoundCount: 0,
+    };
 
     function t() {
         return I18N[lang] || I18N['zh-Hans'];
@@ -88,13 +100,34 @@ export function createController({ doc, win, onViewModel }) {
         return entry || '';
     }
 
-    function buildViewModel({ state, summaryKey, args = [], totalRounds = 0, resetPanel = false }) {
+    function computeRail(totalRounds, windowStart, windowEnd, hiddenRoundCount) {
+        if (!totalRounds || hiddenRoundCount <= 0) {
+            return { visible: false, topPct: 0, heightPct: 100 };
+        }
+        const rawHeight = ((windowEnd - windowStart) / totalRounds) * 100;
+        const heightPct = Math.min(100, Math.max(14, rawHeight));
+        const rawTop = (windowStart / totalRounds) * 100;
+        const topPct = Math.min(100 - heightPct, Math.max(0, rawTop));
+        return { visible: true, topPct, heightPct };
+    }
+
+    function buildViewModel({
+        state,
+        summaryKey,
+        args = [],
+        totalRounds = 0,
+        windowStart = 0,
+        windowEnd = 0,
+        hiddenRoundCount = 0,
+        resetPanel = false,
+    }) {
         const copy = t();
         const badgeText = state === 'active'
             ? copy.badgeActive
             : (state === 'paused' ? copy.badgePaused : copy.badgeIdle);
         return {
             lang,
+            mode,
             copy,
             state,
             badgeText,
@@ -102,6 +135,7 @@ export function createController({ doc, win, onViewModel }) {
             keepRounds,
             canDecrease: keepRounds > 1,
             canIncrease: totalRounds === 0 || keepRounds < totalRounds,
+            rail: computeRail(totalRounds, windowStart, windowEnd, hiddenRoundCount),
             version: VERSION,
             resetPanel,
         };
@@ -113,6 +147,9 @@ export function createController({ doc, win, onViewModel }) {
             summaryKey: payload.summaryKey,
             args: payload.args || [],
             totalRounds: payload.totalRounds || 0,
+            windowStart: payload.windowStart || 0,
+            windowEnd: payload.windowEnd || 0,
+            hiddenRoundCount: payload.hiddenRoundCount || 0,
         };
         if (typeof onViewModel === 'function') {
             onViewModel(buildViewModel(payload));
@@ -132,11 +169,11 @@ export function createController({ doc, win, onViewModel }) {
     }
 
     function scheduleWarmup() {
-        if (stopped) return;
+        if (stopped || mode !== 'auto') return;
         clearTimeout(warmupTimer);
         warmupTimer = win.setTimeout(() => {
             warmupTimer = null;
-            if (!stopped && !doc.hidden && !isUserEditing(doc) && Date.now() >= dragPauseUntil) {
+            if (!stopped && mode === 'auto' && !doc.hidden && !isUserEditing(doc) && Date.now() >= dragPauseUntil) {
                 resetIdle();
                 safeApply();
             }
@@ -153,7 +190,7 @@ export function createController({ doc, win, onViewModel }) {
         const activeEl = getDeepActiveElement(doc);
         const selection = typeof win.getSelection === 'function' ? win.getSelection() : null;
         const hasSelection = Boolean(selection && !selection.isCollapsed);
-        const snapshotKey = `${messages.length}:${keepRounds}:${windowOffset}:${active}:${lang}:${legacyDetected}:${hasSelection}`;
+        const snapshotKey = `${messages.length}:${keepRounds}:${windowOffset}:${active}:${mode}:${lang}:${legacyDetected}:${hasSelection}`;
 
         if (
             !force
@@ -176,7 +213,7 @@ export function createController({ doc, win, onViewModel }) {
             selection,
         });
 
-        lastSnapshotKey = `${messages.length}:${keepRounds}:${plan.windowOffset}:${active}:${lang}:${legacyDetected}:${hasSelection}`;
+        lastSnapshotKey = `${messages.length}:${keepRounds}:${plan.windowOffset}:${active}:${mode}:${lang}:${legacyDetected}:${hasSelection}`;
         lastFirstMsg = firstMsg;
         lastLastMsg = lastMsg;
         idleTicks = 0;
@@ -219,6 +256,9 @@ export function createController({ doc, win, onViewModel }) {
                     summaryKey: 'windowRange',
                     args: [plan.windowStart + 1, plan.windowEnd, plan.totalRounds],
                     totalRounds: plan.totalRounds,
+                    windowStart: plan.windowStart,
+                    windowEnd: plan.windowEnd,
+                    hiddenRoundCount: plan.hiddenRoundCount,
                 });
             } else {
                 emit({
@@ -226,6 +266,9 @@ export function createController({ doc, win, onViewModel }) {
                     summaryKey: 'hiddenRounds',
                     args: [plan.hiddenRoundCount],
                     totalRounds: plan.totalRounds,
+                    windowStart: plan.windowStart,
+                    windowEnd: plan.windowEnd,
+                    hiddenRoundCount: plan.hiddenRoundCount,
                 });
             }
         } else {
@@ -234,6 +277,9 @@ export function createController({ doc, win, onViewModel }) {
                 summaryKey: 'allShown',
                 args: [plan.totalRounds],
                 totalRounds: plan.totalRounds,
+                windowStart: plan.windowStart,
+                windowEnd: plan.windowEnd,
+                hiddenRoundCount: 0,
             });
         }
     }
@@ -255,6 +301,11 @@ export function createController({ doc, win, onViewModel }) {
         lastWindowStart = 0;
         route = win.location.href;
         resetIdle();
+        if (mode === 'manual') {
+            active = false;
+            emit({ state: 'paused', summaryKey: 'manualIdle', totalRounds: 0, resetPanel: true });
+            return;
+        }
         emit({ state: 'idle', summaryKey: 'empty', totalRounds: 0, resetPanel: true });
         scheduleWarmup();
     }
@@ -271,9 +322,9 @@ export function createController({ doc, win, onViewModel }) {
     }
 
     function onScroll(event) {
-        if (stopped || !active || doc.hidden || isUserEditing(doc)) return;
+        if (stopped || !active || changed.size === 0 || doc.hidden || isUserEditing(doc)) return;
         const now = Date.now();
-        if (now < dragPauseUntil || now - lastScrollHandledAt < SCROLL_THROTTLE_MS) return;
+        if (now < ignoreScrollUntil || now < dragPauseUntil || now - lastScrollHandledAt < SCROLL_THROTTLE_MS) return;
         lastScrollHandledAt = now;
 
         const target = resolveScrollTarget(event?.target);
@@ -294,6 +345,7 @@ export function createController({ doc, win, onViewModel }) {
             scrollHeight,
             clientHeight,
             deltaY,
+            minDelta: MIN_SCROLL_DELTA_PX,
             windowStart: lastWindowStart,
             windowOffset,
             topThreshold: TOP_EXPAND_PX,
@@ -301,15 +353,28 @@ export function createController({ doc, win, onViewModel }) {
         });
 
         if (action === 'prev') {
+            const beforeHeight = Number(target.scrollHeight) || 0;
+            ignoreScrollUntil = now + SCROLL_SUPPRESS_MS;
+            lastScrollStepAt = now;
             windowOffset += 1;
-            lastScrollStepAt = now;
             resetIdle();
             safeApply({ force: true });
+            try {
+                const afterHeight = Number(target.scrollHeight) || 0;
+                if (afterHeight > beforeHeight) {
+                    target.scrollTop = scrollTop + (afterHeight - beforeHeight);
+                }
+            } catch (_err) {
+                // Ignore read-only scroll targets.
+            }
+            lastScrollTopByTarget.delete(target);
         } else if (action === 'next') {
-            windowOffset = Math.max(0, windowOffset - 1);
+            ignoreScrollUntil = now + SCROLL_SUPPRESS_MS;
             lastScrollStepAt = now;
+            windowOffset = Math.max(0, windowOffset - 1);
             resetIdle();
             safeApply({ force: true });
+            lastScrollTopByTarget.delete(target);
         }
     }
 
@@ -325,7 +390,7 @@ export function createController({ doc, win, onViewModel }) {
     }
 
     function onVisibilityChange() {
-        if (!stopped && !doc.hidden) {
+        if (!stopped && !doc.hidden && mode === 'auto') {
             resetIdle();
             scheduleWarmup();
         }
@@ -371,6 +436,23 @@ export function createController({ doc, win, onViewModel }) {
         }
     }
 
+    function setMode(nextMode) {
+        mode = nextMode === 'manual' ? 'manual' : 'auto';
+        resetIdle();
+        if (mode === 'manual') {
+            active = false;
+            windowOffset = 0;
+            lastWindowStart = 0;
+            restoreAll();
+            const totalRounds = groupRounds(collectTopLevelMessages(doc)).length;
+            emit({ state: 'paused', summaryKey: 'manualIdle', totalRounds });
+        } else {
+            active = true;
+            windowOffset = 0;
+            safeApply({ force: true });
+        }
+    }
+
     function setLang(nextLang) {
         lang = nextLang === 'zh-HK' ? 'zh-HK' : 'zh-Hans';
         resetIdle();
@@ -380,7 +462,7 @@ export function createController({ doc, win, onViewModel }) {
     function tick() {
         if (stopped) return;
         handleRouteChange();
-        if (!doc.hidden && !isUserEditing(doc) && Date.now() >= dragPauseUntil) {
+        if (mode === 'auto' && !doc.hidden && !isUserEditing(doc) && Date.now() >= dragPauseUntil) {
             safeApply();
         }
         scheduleTick();
@@ -396,8 +478,13 @@ export function createController({ doc, win, onViewModel }) {
             win.addEventListener('hashchange', handleRouteChange);
         }
 
-        if (!isUserEditing(doc)) safeApply({ force: true });
-        else emit({ state: 'paused', summaryKey: 'pausedEditing', totalRounds: 0 });
+        if (mode === 'auto') {
+            if (!isUserEditing(doc)) safeApply({ force: true });
+            else emit({ state: 'paused', summaryKey: 'pausedEditing', totalRounds: 0 });
+        } else {
+            active = false;
+            emit({ state: 'paused', summaryKey: 'manualIdle', totalRounds: 0 });
+        }
         scheduleTick();
     }
 
@@ -417,5 +504,5 @@ export function createController({ doc, win, onViewModel }) {
         pageStyle.remove();
     }
 
-    return { collapseOld, expandAll, stepRounds, setLang, start, destroy };
+    return { collapseOld, expandAll, stepRounds, setMode, setLang, start, destroy };
 }

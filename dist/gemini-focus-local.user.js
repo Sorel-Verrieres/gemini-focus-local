@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gemini Focus Local
 // @namespace    local.matrix.gemini.focus
-// @version      1.0.0
+// @version      1.1.0
 // @description  精简显示长对话中的较早内容，支持逐轮展开，轻巧安静。
 // @author       Sorel-Verrieres
 // @license      GPL-3.0-or-later
@@ -24,11 +24,13 @@
     const DEFAULT_KEEP_ROUNDS = 2;
     const WARMUP_MS = 600;
     const SCROLL_THROTTLE_MS = 120;
-    const SCROLL_COOLDOWN_MS = 450;
+    const SCROLL_COOLDOWN_MS = 650;
+    const SCROLL_SUPPRESS_MS = 350;
+    const MIN_SCROLL_DELTA_PX = 16;
     const TOP_EXPAND_PX = 120;
     const BOTTOM_COLLAPSE_PX = 180;
     const DRAG_PAUSE_MS = 2500;
-    const VERSION = '1.0.0';
+    const VERSION = '1.1.0';
 
     const I18N = {
         'zh-Hans': {
@@ -40,6 +42,10 @@
             collapse: '精简',
             expandAll: '全部',
             disable: '本页关闭',
+            modeLabel: '模式',
+            modeAuto: '自动',
+            modeManual: '手动',
+            manualIdle: '手动模式',
             roundsLabel: '保留轮数',
             langLabel: '语言',
             minusTitle: '减少一轮',
@@ -67,6 +73,10 @@
             collapse: '精簡',
             expandAll: '全部',
             disable: '本頁關閉',
+            modeLabel: '模式',
+            modeAuto: '自動',
+            modeManual: '手動',
+            manualIdle: '手動模式',
             roundsLabel: '保留輪數',
             langLabel: '語言',
             minusTitle: '減少一輪',
@@ -205,11 +215,13 @@
         scrollHeight,
         clientHeight,
         deltaY,
+        minDelta = 16,
         windowStart,
         windowOffset,
         topThreshold,
         bottomThreshold,
     }) {
+        if (Math.abs(deltaY) < minDelta) return 'none';
         if (deltaY < 0 && scrollTop <= topThreshold && windowStart > 0) {
             return 'prev';
         }
@@ -230,6 +242,7 @@
 
         const changed = new Map();
         const lastScrollTopByTarget = new WeakMap();
+        let mode = 'auto';
         let active = true;
         let keepRounds = DEFAULT_KEEP_ROUNDS;
         let windowOffset = 0;
@@ -241,12 +254,21 @@
         let idleTicks = 0;
         let lastScrollHandledAt = 0;
         let lastScrollStepAt = 0;
+        let ignoreScrollUntil = 0;
         let dragPauseUntil = 0;
         let lastWindowStart = 0;
         let lastSnapshotKey = '';
         let lastFirstMsg = null;
         let lastLastMsg = null;
-        let lastViewState = { state: 'idle', summaryKey: 'empty', args: [], totalRounds: 0 };
+        let lastViewState = {
+            state: 'idle',
+            summaryKey: 'empty',
+            args: [],
+            totalRounds: 0,
+            windowStart: 0,
+            windowEnd: 0,
+            hiddenRoundCount: 0,
+        };
 
         function t() {
             return I18N[lang] || I18N['zh-Hans'];
@@ -288,13 +310,34 @@
             return entry || '';
         }
 
-        function buildViewModel({ state, summaryKey, args = [], totalRounds = 0, resetPanel = false }) {
+        function computeRail(totalRounds, windowStart, windowEnd, hiddenRoundCount) {
+            if (!totalRounds || hiddenRoundCount <= 0) {
+                return { visible: false, topPct: 0, heightPct: 100 };
+            }
+            const rawHeight = ((windowEnd - windowStart) / totalRounds) * 100;
+            const heightPct = Math.min(100, Math.max(14, rawHeight));
+            const rawTop = (windowStart / totalRounds) * 100;
+            const topPct = Math.min(100 - heightPct, Math.max(0, rawTop));
+            return { visible: true, topPct, heightPct };
+        }
+
+        function buildViewModel({
+            state,
+            summaryKey,
+            args = [],
+            totalRounds = 0,
+            windowStart = 0,
+            windowEnd = 0,
+            hiddenRoundCount = 0,
+            resetPanel = false,
+        }) {
             const copy = t();
             const badgeText = state === 'active'
                 ? copy.badgeActive
                 : (state === 'paused' ? copy.badgePaused : copy.badgeIdle);
             return {
                 lang,
+                mode,
                 copy,
                 state,
                 badgeText,
@@ -302,6 +345,7 @@
                 keepRounds,
                 canDecrease: keepRounds > 1,
                 canIncrease: totalRounds === 0 || keepRounds < totalRounds,
+                rail: computeRail(totalRounds, windowStart, windowEnd, hiddenRoundCount),
                 version: VERSION,
                 resetPanel,
             };
@@ -313,6 +357,9 @@
                 summaryKey: payload.summaryKey,
                 args: payload.args || [],
                 totalRounds: payload.totalRounds || 0,
+                windowStart: payload.windowStart || 0,
+                windowEnd: payload.windowEnd || 0,
+                hiddenRoundCount: payload.hiddenRoundCount || 0,
             };
             if (typeof onViewModel === 'function') {
                 onViewModel(buildViewModel(payload));
@@ -332,11 +379,11 @@
         }
 
         function scheduleWarmup() {
-            if (stopped) return;
+            if (stopped || mode !== 'auto') return;
             clearTimeout(warmupTimer);
             warmupTimer = win.setTimeout(() => {
                 warmupTimer = null;
-                if (!stopped && !doc.hidden && !isUserEditing(doc) && Date.now() >= dragPauseUntil) {
+                if (!stopped && mode === 'auto' && !doc.hidden && !isUserEditing(doc) && Date.now() >= dragPauseUntil) {
                     resetIdle();
                     safeApply();
                 }
@@ -353,7 +400,7 @@
             const activeEl = getDeepActiveElement(doc);
             const selection = typeof win.getSelection === 'function' ? win.getSelection() : null;
             const hasSelection = Boolean(selection && !selection.isCollapsed);
-            const snapshotKey = `${messages.length}:${keepRounds}:${windowOffset}:${active}:${lang}:${legacyDetected}:${hasSelection}`;
+            const snapshotKey = `${messages.length}:${keepRounds}:${windowOffset}:${active}:${mode}:${lang}:${legacyDetected}:${hasSelection}`;
 
             if (
                 !force
@@ -376,7 +423,7 @@
                 selection,
             });
 
-            lastSnapshotKey = `${messages.length}:${keepRounds}:${plan.windowOffset}:${active}:${lang}:${legacyDetected}:${hasSelection}`;
+            lastSnapshotKey = `${messages.length}:${keepRounds}:${plan.windowOffset}:${active}:${mode}:${lang}:${legacyDetected}:${hasSelection}`;
             lastFirstMsg = firstMsg;
             lastLastMsg = lastMsg;
             idleTicks = 0;
@@ -419,6 +466,9 @@
                         summaryKey: 'windowRange',
                         args: [plan.windowStart + 1, plan.windowEnd, plan.totalRounds],
                         totalRounds: plan.totalRounds,
+                        windowStart: plan.windowStart,
+                        windowEnd: plan.windowEnd,
+                        hiddenRoundCount: plan.hiddenRoundCount,
                     });
                 } else {
                     emit({
@@ -426,6 +476,9 @@
                         summaryKey: 'hiddenRounds',
                         args: [plan.hiddenRoundCount],
                         totalRounds: plan.totalRounds,
+                        windowStart: plan.windowStart,
+                        windowEnd: plan.windowEnd,
+                        hiddenRoundCount: plan.hiddenRoundCount,
                     });
                 }
             } else {
@@ -434,6 +487,9 @@
                     summaryKey: 'allShown',
                     args: [plan.totalRounds],
                     totalRounds: plan.totalRounds,
+                    windowStart: plan.windowStart,
+                    windowEnd: plan.windowEnd,
+                    hiddenRoundCount: 0,
                 });
             }
         }
@@ -455,6 +511,11 @@
             lastWindowStart = 0;
             route = win.location.href;
             resetIdle();
+            if (mode === 'manual') {
+                active = false;
+                emit({ state: 'paused', summaryKey: 'manualIdle', totalRounds: 0, resetPanel: true });
+                return;
+            }
             emit({ state: 'idle', summaryKey: 'empty', totalRounds: 0, resetPanel: true });
             scheduleWarmup();
         }
@@ -471,9 +532,9 @@
         }
 
         function onScroll(event) {
-            if (stopped || !active || doc.hidden || isUserEditing(doc)) return;
+            if (stopped || !active || changed.size === 0 || doc.hidden || isUserEditing(doc)) return;
             const now = Date.now();
-            if (now < dragPauseUntil || now - lastScrollHandledAt < SCROLL_THROTTLE_MS) return;
+            if (now < ignoreScrollUntil || now < dragPauseUntil || now - lastScrollHandledAt < SCROLL_THROTTLE_MS) return;
             lastScrollHandledAt = now;
 
             const target = resolveScrollTarget(event?.target);
@@ -494,6 +555,7 @@
                 scrollHeight,
                 clientHeight,
                 deltaY,
+                minDelta: MIN_SCROLL_DELTA_PX,
                 windowStart: lastWindowStart,
                 windowOffset,
                 topThreshold: TOP_EXPAND_PX,
@@ -501,15 +563,28 @@
             });
 
             if (action === 'prev') {
+                const beforeHeight = Number(target.scrollHeight) || 0;
+                ignoreScrollUntil = now + SCROLL_SUPPRESS_MS;
+                lastScrollStepAt = now;
                 windowOffset += 1;
-                lastScrollStepAt = now;
                 resetIdle();
                 safeApply({ force: true });
+                try {
+                    const afterHeight = Number(target.scrollHeight) || 0;
+                    if (afterHeight > beforeHeight) {
+                        target.scrollTop = scrollTop + (afterHeight - beforeHeight);
+                    }
+                } catch (_err) {
+                    // Ignore read-only scroll targets.
+                }
+                lastScrollTopByTarget.delete(target);
             } else if (action === 'next') {
-                windowOffset = Math.max(0, windowOffset - 1);
+                ignoreScrollUntil = now + SCROLL_SUPPRESS_MS;
                 lastScrollStepAt = now;
+                windowOffset = Math.max(0, windowOffset - 1);
                 resetIdle();
                 safeApply({ force: true });
+                lastScrollTopByTarget.delete(target);
             }
         }
 
@@ -525,7 +600,7 @@
         }
 
         function onVisibilityChange() {
-            if (!stopped && !doc.hidden) {
+            if (!stopped && !doc.hidden && mode === 'auto') {
                 resetIdle();
                 scheduleWarmup();
             }
@@ -571,6 +646,23 @@
             }
         }
 
+        function setMode(nextMode) {
+            mode = nextMode === 'manual' ? 'manual' : 'auto';
+            resetIdle();
+            if (mode === 'manual') {
+                active = false;
+                windowOffset = 0;
+                lastWindowStart = 0;
+                restoreAll();
+                const totalRounds = groupRounds(collectTopLevelMessages(doc)).length;
+                emit({ state: 'paused', summaryKey: 'manualIdle', totalRounds });
+            } else {
+                active = true;
+                windowOffset = 0;
+                safeApply({ force: true });
+            }
+        }
+
         function setLang(nextLang) {
             lang = nextLang === 'zh-HK' ? 'zh-HK' : 'zh-Hans';
             resetIdle();
@@ -580,7 +672,7 @@
         function tick() {
             if (stopped) return;
             handleRouteChange();
-            if (!doc.hidden && !isUserEditing(doc) && Date.now() >= dragPauseUntil) {
+            if (mode === 'auto' && !doc.hidden && !isUserEditing(doc) && Date.now() >= dragPauseUntil) {
                 safeApply();
             }
             scheduleTick();
@@ -596,8 +688,13 @@
                 win.addEventListener('hashchange', handleRouteChange);
             }
 
-            if (!isUserEditing(doc)) safeApply({ force: true });
-            else emit({ state: 'paused', summaryKey: 'pausedEditing', totalRounds: 0 });
+            if (mode === 'auto') {
+                if (!isUserEditing(doc)) safeApply({ force: true });
+                else emit({ state: 'paused', summaryKey: 'pausedEditing', totalRounds: 0 });
+            } else {
+                active = false;
+                emit({ state: 'paused', summaryKey: 'manualIdle', totalRounds: 0 });
+            }
             scheduleTick();
         }
 
@@ -617,11 +714,11 @@
             pageStyle.remove();
         }
 
-        return { collapseOld, expandAll, stepRounds, setLang, start, destroy };
+        return { collapseOld, expandAll, stepRounds, setMode, setLang, start, destroy };
     }
 
     const PANEL_CSS = [
-        ':host{--bg:rgba(28,30,34,.88);--surface:rgba(255,255,255,.07);--surface-hover:rgba(255,255,255,.13);--border:rgba(255,255,255,.12);--text:#f2f4f7;--muted:#98a2b3;--accent:#8ab4f8;--accent-bg:rgba(138,180,248,.18);--accent-border:rgba(138,180,248,.4);--ok:#6dd58c;--warn:#fdd663;--danger:#f28b82;--danger-bg:rgba(242,139,130,.12);--shadow:0 12px 36px rgba(0,0,0,.42);font:12px/1.4 system-ui,-apple-system,"SF Pro Text","Segoe UI","PingFang HK","Microsoft YaHei UI",sans-serif;color:var(--text);-webkit-font-smoothing:antialiased}',
+        ':host{display:flex;flex-direction:column;align-items:center;gap:6px;--bg:rgba(28,30,34,.88);--surface:rgba(255,255,255,.07);--surface-hover:rgba(255,255,255,.13);--border:rgba(255,255,255,.12);--text:#f2f4f7;--muted:#98a2b3;--accent:#8ab4f8;--accent-bg:rgba(138,180,248,.18);--accent-border:rgba(138,180,248,.4);--ok:#6dd58c;--warn:#fdd663;--danger:#f28b82;--danger-bg:rgba(242,139,130,.12);--shadow:0 12px 36px rgba(0,0,0,.42);font:12px/1.4 system-ui,-apple-system,"SF Pro Text","Segoe UI","PingFang HK","Microsoft YaHei UI",sans-serif;color:var(--text);-webkit-font-smoothing:antialiased}',
         '@media (prefers-color-scheme:light){:host{--bg:rgba(255,255,255,.88);--surface:rgba(15,23,42,.05);--surface-hover:rgba(15,23,42,.09);--border:rgba(15,23,42,.1);--text:#1d1d1f;--muted:#6e6e73;--accent:#0b57d0;--accent-bg:rgba(11,87,208,.1);--accent-border:rgba(11,87,208,.28);--ok:#1e8e3e;--warn:#c56a00;--danger:#d93025;--danger-bg:rgba(217,48,37,.08);--shadow:0 12px 32px rgba(15,23,42,.15)}}',
         '*,*::before,*::after{box-sizing:border-box}',
         '@keyframes gfl-in{from{opacity:0;transform:translateY(-47%) scale(.96)}to{opacity:1;transform:translateY(-50%) scale(1)}}',
@@ -631,6 +728,8 @@
         '.badge-dot{position:absolute;right:1px;top:1px;width:7px;height:7px;border-radius:50%;background:var(--muted);border:1.5px solid var(--bg);transition:background .18s}',
         '.badge-dot[data-state="active"]{background:var(--ok)}',
         '.badge-dot[data-state="paused"]{background:var(--warn)}',
+        '.rail{position:relative;width:4px;height:56px;border-radius:999px;background:var(--surface);border:1px solid var(--border);overflow:hidden;opacity:.72;pointer-events:none}',
+        '.rail-thumb{position:absolute;left:0;right:0;top:0;height:100%;border-radius:999px;background:var(--accent);transition:top .2s ease,height .2s ease}',
         'section{position:absolute;right:44px;top:50%;transform:translateY(-50%);width:216px;padding:12px;background:var(--bg);backdrop-filter:blur(20px);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);animation:gfl-in .15s ease-out}',
         'section[hidden],[hidden]{display:none}',
         'header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:9px;margin-bottom:10px;border-bottom:1px solid var(--border)}',
@@ -656,10 +755,10 @@
         '.danger{padding:3px 7px;border-radius:7px;border-color:transparent;background:transparent;font-size:11px;color:var(--muted)}',
         '.danger:hover:not(:disabled){background:var(--danger-bg);color:var(--danger)}',
         '.ver{font-size:10.5px;color:var(--muted);opacity:.8}',
-        '@media (prefers-reduced-motion:reduce){section{animation:none}#toggle,button,.badge-dot{transition:none}}',
+        '@media (prefers-reduced-motion:reduce){section{animation:none}#toggle,button,.badge-dot,.rail-thumb{transition:none}}',
     ].join('');
 
-    function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRounds, onSetLang, onDisable }) {
+    function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRounds, onSetMode, onSetLang, onDisable }) {
         const host = doc.createElement('div');
         host.id = hostId;
         host.style.cssText = 'position:fixed;right:12px;top:45%;z-index:2147483647';
@@ -682,6 +781,13 @@
         toggleDot.className = 'badge-dot';
         toggleDot.setAttribute('data-state', 'idle');
         toggle.append(toggleDot);
+
+        const rail = doc.createElement('div');
+        rail.className = 'rail';
+        rail.hidden = true;
+        const railThumb = doc.createElement('span');
+        railThumb.className = 'rail-thumb';
+        rail.append(railThumb);
 
         const panel = doc.createElement('section');
         panel.hidden = true;
@@ -718,6 +824,23 @@
         const settingsView = doc.createElement('div');
         settingsView.className = 'settings';
         settingsView.hidden = true;
+
+        const modeRow = doc.createElement('div');
+        modeRow.className = 'row';
+        const modeLabel = doc.createElement('span');
+        modeLabel.textContent = initialCopy.modeLabel;
+        const modeSeg = doc.createElement('div');
+        modeSeg.className = 'seg';
+        const autoBtn = doc.createElement('button');
+        autoBtn.textContent = initialCopy.modeAuto;
+        autoBtn.setAttribute('aria-pressed', 'true');
+        autoBtn.addEventListener('click', () => onSetMode('auto'));
+        const manualBtn = doc.createElement('button');
+        manualBtn.textContent = initialCopy.modeManual;
+        manualBtn.setAttribute('aria-pressed', 'false');
+        manualBtn.addEventListener('click', () => onSetMode('manual'));
+        modeSeg.append(autoBtn, manualBtn);
+        modeRow.append(modeLabel, modeSeg);
 
         const roundsRow = doc.createElement('div');
         roundsRow.className = 'row';
@@ -767,9 +890,9 @@
         verLabel.textContent = `v${VERSION}`;
         settingsFoot.append(disableBtn, verLabel);
 
-        settingsView.append(roundsRow, langRow, settingsFoot);
+        settingsView.append(modeRow, roundsRow, langRow, settingsFoot);
         panel.append(header, mainView, settingsView);
-        root.append(css, toggle, panel);
+        root.append(css, toggle, rail, panel);
         doc.body.append(host);
 
         function syncSettingsButton() {
@@ -817,6 +940,9 @@
             syncSettingsButton();
             collapseBtn.textContent = vm.copy.collapse;
             expandBtn.textContent = vm.copy.expandAll;
+            modeLabel.textContent = vm.copy.modeLabel;
+            autoBtn.textContent = vm.copy.modeAuto;
+            manualBtn.textContent = vm.copy.modeManual;
             roundsLabel.textContent = vm.copy.roundsLabel;
             langLabel.textContent = vm.copy.langLabel;
             minusBtn.title = vm.copy.minusTitle;
@@ -827,12 +953,18 @@
 
             summary.textContent = vm.summary;
             toggleDot.setAttribute('data-state', vm.state);
+            autoBtn.setAttribute('aria-pressed', String(vm.mode === 'auto'));
+            manualBtn.setAttribute('aria-pressed', String(vm.mode === 'manual'));
             roundsValue.textContent = String(vm.keepRounds);
             minusBtn.disabled = !vm.canDecrease;
             plusBtn.disabled = !vm.canIncrease;
             hansBtn.setAttribute('aria-pressed', String(vm.lang === 'zh-Hans'));
             hkBtn.setAttribute('aria-pressed', String(vm.lang === 'zh-HK'));
             verLabel.textContent = `v${vm.version}`;
+
+            rail.hidden = !vm.rail.visible;
+            railThumb.style.top = `${vm.rail.topPct}%`;
+            railThumb.style.height = `${vm.rail.heightPct}%`;
 
             if (vm.resetPanel) {
                 setSettingsOpen(false);
@@ -861,6 +993,7 @@
             onCollapse: () => controller.collapseOld(),
             onExpandAll: () => controller.expandAll(),
             onStepRounds: (delta) => controller.stepRounds(delta),
+            onSetMode: (mode) => controller.setMode(mode),
             onSetLang: (lang) => controller.setLang(lang),
             onDisable: () => {
                 controller.destroy();

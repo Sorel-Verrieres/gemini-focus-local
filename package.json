@@ -1,6 +1,6 @@
 {
   "name": "gemini-focus-local",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Tampermonkey 用户脚本：Gemini 页面本地减负（隐藏旧消息节点），无网络请求、不改输入框。",
   "type": "module",

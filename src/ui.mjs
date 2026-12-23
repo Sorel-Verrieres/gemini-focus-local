@@ -1,7 +1,7 @@
 import { I18N, VERSION } from './constants.mjs';
 
 const PANEL_CSS = [
-    ':host{--bg:rgba(28,30,34,.88);--surface:rgba(255,255,255,.07);--surface-hover:rgba(255,255,255,.13);--border:rgba(255,255,255,.12);--text:#f2f4f7;--muted:#98a2b3;--accent:#8ab4f8;--accent-bg:rgba(138,180,248,.18);--accent-border:rgba(138,180,248,.4);--ok:#6dd58c;--warn:#fdd663;--danger:#f28b82;--danger-bg:rgba(242,139,130,.12);--shadow:0 12px 36px rgba(0,0,0,.42);font:12px/1.4 system-ui,-apple-system,"SF Pro Text","Segoe UI","PingFang HK","Microsoft YaHei UI",sans-serif;color:var(--text);-webkit-font-smoothing:antialiased}',
+    ':host{display:flex;flex-direction:column;align-items:center;gap:6px;--bg:rgba(28,30,34,.88);--surface:rgba(255,255,255,.07);--surface-hover:rgba(255,255,255,.13);--border:rgba(255,255,255,.12);--text:#f2f4f7;--muted:#98a2b3;--accent:#8ab4f8;--accent-bg:rgba(138,180,248,.18);--accent-border:rgba(138,180,248,.4);--ok:#6dd58c;--warn:#fdd663;--danger:#f28b82;--danger-bg:rgba(242,139,130,.12);--shadow:0 12px 36px rgba(0,0,0,.42);font:12px/1.4 system-ui,-apple-system,"SF Pro Text","Segoe UI","PingFang HK","Microsoft YaHei UI",sans-serif;color:var(--text);-webkit-font-smoothing:antialiased}',
     '@media (prefers-color-scheme:light){:host{--bg:rgba(255,255,255,.88);--surface:rgba(15,23,42,.05);--surface-hover:rgba(15,23,42,.09);--border:rgba(15,23,42,.1);--text:#1d1d1f;--muted:#6e6e73;--accent:#0b57d0;--accent-bg:rgba(11,87,208,.1);--accent-border:rgba(11,87,208,.28);--ok:#1e8e3e;--warn:#c56a00;--danger:#d93025;--danger-bg:rgba(217,48,37,.08);--shadow:0 12px 32px rgba(15,23,42,.15)}}',
     '*,*::before,*::after{box-sizing:border-box}',
     '@keyframes gfl-in{from{opacity:0;transform:translateY(-47%) scale(.96)}to{opacity:1;transform:translateY(-50%) scale(1)}}',
@@ -11,6 +11,8 @@ const PANEL_CSS = [
     '.badge-dot{position:absolute;right:1px;top:1px;width:7px;height:7px;border-radius:50%;background:var(--muted);border:1.5px solid var(--bg);transition:background .18s}',
     '.badge-dot[data-state="active"]{background:var(--ok)}',
     '.badge-dot[data-state="paused"]{background:var(--warn)}',
+    '.rail{position:relative;width:4px;height:56px;border-radius:999px;background:var(--surface);border:1px solid var(--border);overflow:hidden;opacity:.72;pointer-events:none}',
+    '.rail-thumb{position:absolute;left:0;right:0;top:0;height:100%;border-radius:999px;background:var(--accent);transition:top .2s ease,height .2s ease}',
     'section{position:absolute;right:44px;top:50%;transform:translateY(-50%);width:216px;padding:12px;background:var(--bg);backdrop-filter:blur(20px);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);animation:gfl-in .15s ease-out}',
     'section[hidden],[hidden]{display:none}',
     'header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:9px;margin-bottom:10px;border-bottom:1px solid var(--border)}',
@@ -36,10 +38,10 @@ const PANEL_CSS = [
     '.danger{padding:3px 7px;border-radius:7px;border-color:transparent;background:transparent;font-size:11px;color:var(--muted)}',
     '.danger:hover:not(:disabled){background:var(--danger-bg);color:var(--danger)}',
     '.ver{font-size:10.5px;color:var(--muted);opacity:.8}',
-    '@media (prefers-reduced-motion:reduce){section{animation:none}#toggle,button,.badge-dot{transition:none}}',
+    '@media (prefers-reduced-motion:reduce){section{animation:none}#toggle,button,.badge-dot,.rail-thumb{transition:none}}',
 ].join('');
 
-export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRounds, onSetLang, onDisable }) {
+export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRounds, onSetMode, onSetLang, onDisable }) {
     const host = doc.createElement('div');
     host.id = hostId;
     host.style.cssText = 'position:fixed;right:12px;top:45%;z-index:2147483647';
@@ -62,6 +64,13 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
     toggleDot.className = 'badge-dot';
     toggleDot.setAttribute('data-state', 'idle');
     toggle.append(toggleDot);
+
+    const rail = doc.createElement('div');
+    rail.className = 'rail';
+    rail.hidden = true;
+    const railThumb = doc.createElement('span');
+    railThumb.className = 'rail-thumb';
+    rail.append(railThumb);
 
     const panel = doc.createElement('section');
     panel.hidden = true;
@@ -98,6 +107,23 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
     const settingsView = doc.createElement('div');
     settingsView.className = 'settings';
     settingsView.hidden = true;
+
+    const modeRow = doc.createElement('div');
+    modeRow.className = 'row';
+    const modeLabel = doc.createElement('span');
+    modeLabel.textContent = initialCopy.modeLabel;
+    const modeSeg = doc.createElement('div');
+    modeSeg.className = 'seg';
+    const autoBtn = doc.createElement('button');
+    autoBtn.textContent = initialCopy.modeAuto;
+    autoBtn.setAttribute('aria-pressed', 'true');
+    autoBtn.addEventListener('click', () => onSetMode('auto'));
+    const manualBtn = doc.createElement('button');
+    manualBtn.textContent = initialCopy.modeManual;
+    manualBtn.setAttribute('aria-pressed', 'false');
+    manualBtn.addEventListener('click', () => onSetMode('manual'));
+    modeSeg.append(autoBtn, manualBtn);
+    modeRow.append(modeLabel, modeSeg);
 
     const roundsRow = doc.createElement('div');
     roundsRow.className = 'row';
@@ -147,9 +173,9 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
     verLabel.textContent = `v${VERSION}`;
     settingsFoot.append(disableBtn, verLabel);
 
-    settingsView.append(roundsRow, langRow, settingsFoot);
+    settingsView.append(modeRow, roundsRow, langRow, settingsFoot);
     panel.append(header, mainView, settingsView);
-    root.append(css, toggle, panel);
+    root.append(css, toggle, rail, panel);
     doc.body.append(host);
 
     function syncSettingsButton() {
@@ -197,6 +223,9 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
         syncSettingsButton();
         collapseBtn.textContent = vm.copy.collapse;
         expandBtn.textContent = vm.copy.expandAll;
+        modeLabel.textContent = vm.copy.modeLabel;
+        autoBtn.textContent = vm.copy.modeAuto;
+        manualBtn.textContent = vm.copy.modeManual;
         roundsLabel.textContent = vm.copy.roundsLabel;
         langLabel.textContent = vm.copy.langLabel;
         minusBtn.title = vm.copy.minusTitle;
@@ -207,12 +236,18 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
 
         summary.textContent = vm.summary;
         toggleDot.setAttribute('data-state', vm.state);
+        autoBtn.setAttribute('aria-pressed', String(vm.mode === 'auto'));
+        manualBtn.setAttribute('aria-pressed', String(vm.mode === 'manual'));
         roundsValue.textContent = String(vm.keepRounds);
         minusBtn.disabled = !vm.canDecrease;
         plusBtn.disabled = !vm.canIncrease;
         hansBtn.setAttribute('aria-pressed', String(vm.lang === 'zh-Hans'));
         hkBtn.setAttribute('aria-pressed', String(vm.lang === 'zh-HK'));
         verLabel.textContent = `v${vm.version}`;
+
+        rail.hidden = !vm.rail.visible;
+        railThumb.style.top = `${vm.rail.topPct}%`;
+        railThumb.style.height = `${vm.rail.heightPct}%`;
 
         if (vm.resetPanel) {
             setSettingsOpen(false);

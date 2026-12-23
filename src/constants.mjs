@@ -8,7 +8,9 @@ export const IDLE_BACKOFF_TICKS = 3;
 export const DEFAULT_KEEP_ROUNDS = 2;
 export const WARMUP_MS = 600;
 export const SCROLL_THROTTLE_MS = 120;
-export const SCROLL_COOLDOWN_MS = 450;
+export const SCROLL_COOLDOWN_MS = 650;
+export const SCROLL_SUPPRESS_MS = 350;
+export const MIN_SCROLL_DELTA_PX = 16;
 export const TOP_EXPAND_PX = 120;
 export const BOTTOM_COLLAPSE_PX = 180;
 export const DRAG_PAUSE_MS = 2500;
@@ -24,6 +26,10 @@ export const I18N = {
         collapse: '精简',
         expandAll: '全部',
         disable: '本页关闭',
+        modeLabel: '模式',
+        modeAuto: '自动',
+        modeManual: '手动',
+        manualIdle: '手动模式',
         roundsLabel: '保留轮数',
         langLabel: '语言',
         minusTitle: '减少一轮',
@@ -51,6 +57,10 @@ export const I18N = {
         collapse: '精簡',
         expandAll: '全部',
         disable: '本頁關閉',
+        modeLabel: '模式',
+        modeAuto: '自動',
+        modeManual: '手動',
+        manualIdle: '手動模式',
         roundsLabel: '保留輪數',
         langLabel: '語言',
         minusTitle: '減少一輪',

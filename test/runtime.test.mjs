@@ -211,16 +211,24 @@ function createDomHarness({
         const actions = getMainView().children[0];
         return new Map(actions.children.map((b) => [b.textContent, b]));
     }
+    function getModeButtons() {
+        const seg = getSettingsView().children[0].children[1];
+        return { auto: seg.children[0], manual: seg.children[1] };
+    }
     function getStepper() {
-        const stepper = getSettingsView().children[0].children[1];
+        const stepper = getSettingsView().children[1].children[1];
         return { minus: stepper.children[0], value: stepper.children[1], plus: stepper.children[2] };
     }
     function getLangButtons() {
-        const seg = getSettingsView().children[1].children[1];
+        const seg = getSettingsView().children[2].children[1];
         return { hans: seg.children[0], hk: seg.children[1] };
     }
     function getDisableButton() {
-        return getSettingsView().children[2].children[0];
+        return getSettingsView().children[3].children[0];
+    }
+    function getRail() {
+        const rail = getHost().shadowRoot.children.find((c) => c.className === 'rail');
+        return { rail, thumb: rail.children[0] };
     }
     function runNextTick() {
         const entries = [...timers.entries()];
@@ -255,9 +263,11 @@ function createDomHarness({
         getSettingsView,
         getStatus,
         getActionButtons,
+        getModeButtons,
         getStepper,
         getLangButtons,
         getDisableButton,
+        getRail,
         getFocused: () => focusedElement,
         runNextTick,
         setThrowOnQueryAll: (v) => { throwOnQueryAll = v; },
@@ -366,14 +376,51 @@ test('运行时：滑动窗口——上滑显示上一轮并隐藏下方多余�
     assert.equal(h.nodes[6].getAttribute(TOKEN), 'hidden');
     assert.equal(h.getStatus(), '第 2–3 / 4 轮');
 
-    // 滑回底部附近：窗口后移回第 3–4 轮
-    h.advanceTime(600);
+    // 滑回底部附近：若还在抑制窗口内（350ms）不应被立刻拉回
+    h.advanceTime(100);
+    h.scrollingElement.scrollTop = 1150;
+    h.emitDocEvent('scroll', { target: h.document });
+    assert.equal(h.nodes[2].getAttribute(TOKEN), null);
+    assert.equal(h.nodes[6].getAttribute(TOKEN), 'hidden');
+
+    // 冷却结束后重新建立基准并滑回底部附近：窗口后移回第 3–4 轮
+    h.advanceTime(700);
+    h.scrollingElement.scrollTop = 600;
+    h.emitDocEvent('scroll', { target: h.document });
+    h.advanceTime(700);
     h.scrollingElement.scrollTop = 1150;
     h.emitDocEvent('scroll', { target: h.document });
     assert.equal(h.nodes[0].getAttribute(TOKEN), 'hidden');
     assert.equal(h.nodes[2].getAttribute(TOKEN), 'hidden');
     assert.equal(h.nodes[4].getAttribute(TOKEN), null);
     assert.equal(h.nodes[6].getAttribute(TOKEN), null);
+    assert.equal(h.getRail().rail.hidden, false);
+    assert.equal(h.getRail().thumb.style.top, '50%');
+    assert.equal(h.getRail().thumb.style.height, '50%');
+});
+
+test('运行时：支持自动/手动模式切换，手动模式下 tick 不自动收起', async () => {
+    const body = await loadBody();
+    const h = createDomHarness({ messages: makeRounds(3) });
+    runInNewContext(body, h.context);
+
+    // 默认自动模式已收起第 1 轮
+    assert.equal(h.nodes[0].getAttribute(TOKEN), 'hidden');
+    h.getToggle().click();
+    h.getSettingsToggle().click();
+    h.getModeButtons().manual.click();
+    assert.ok(h.nodes.every((n) => n.getAttribute(TOKEN) === null));
+    assert.equal(h.getStatus(), '手动模式');
+    assert.equal(h.getRail().rail.hidden, true);
+
+    // 手动模式下 tick 不应重新收起
+    h.runNextTick();
+    assert.ok(h.nodes.every((n) => n.getAttribute(TOKEN) === null));
+
+    // 用户主动点「精简」可按需收起
+    h.getSettingsToggle().click();
+    h.getActionButtons().get('精简').click();
+    assert.equal(h.nodes[0].getAttribute(TOKEN), 'hidden');
 });
 
 test('运行时：拖拽上传文件时暂缓调整，避免干扰', async () => {

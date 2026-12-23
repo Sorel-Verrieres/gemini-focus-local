@@ -14,6 +14,7 @@ function mount() {
         onCollapse: () => controller.collapseOld(),
         onExpandAll: () => controller.expandAll(),
         onStepRounds: (delta) => controller.stepRounds(delta),
+        onSetMode: (mode) => controller.setMode(mode),
         onSetLang: (lang) => controller.setLang(lang),
         onDisable: () => {
             controller.destroy();

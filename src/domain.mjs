@@ -118,11 +118,13 @@ export function computeScrollAction({
     scrollHeight,
     clientHeight,
     deltaY,
+    minDelta = 16,
     windowStart,
     windowOffset,
     topThreshold,
     bottomThreshold,
 }) {
+    if (Math.abs(deltaY) < minDelta) return 'none';
     if (deltaY < 0 && scrollTop <= topThreshold && windowStart > 0) {
         return 'prev';
     }
