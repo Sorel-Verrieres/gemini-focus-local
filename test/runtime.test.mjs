@@ -201,15 +201,13 @@ function createDomHarness({
     function getHost() { return byId.get('matrix-gemini-focus-v3'); }
     function getToggle() { return getHost().shadowRoot.children.find((c) => c.id === 'toggle'); }
     function getPanel() { return getHost().shadowRoot.children.find((c) => c.tagName === 'section'); }
-    function getHeader() { return getPanel().children.find((c) => c.tagName === 'header'); }
-    function getTitle() { return getHeader().children[0].textContent; }
-    function getSettingsToggle() { return getHeader().children[1]; }
-    function getMainView() { return getPanel().children.find((c) => c.className === 'main'); }
+    function getCapsule() { return getPanel().children.find((c) => c.className === 'capsule'); }
+    function getSettingsToggle() { return getCapsule().children[2]; }
     function getSettingsView() { return getPanel().children.find((c) => c.className === 'settings'); }
-    function getStatus() { return getMainView().children.find((c) => c.className === 'summary').textContent; }
+    function getStatus() { return getPanel().children.find((c) => c.className === 'summary').textContent; }
     function getActionButtons() {
-        const actions = getMainView().children[0];
-        return new Map(actions.children.map((b) => [b.textContent, b]));
+        const seg = getCapsule().children[1];
+        return new Map(seg.children.map((b) => [b.textContent, b]));
     }
     function getModeButtons() {
         const seg = getSettingsView().children[0].children[1];
@@ -257,9 +255,8 @@ function createDomHarness({
         advanceTime: (ms) => { fakeNow += ms; },
         getToggle,
         getPanel,
-        getTitle,
+        getCapsule,
         getSettingsToggle,
-        getMainView,
         getSettingsView,
         getStatus,
         getActionButtons,
@@ -321,13 +318,12 @@ test('运行时：设置中支持调整保留轮数与切换香港繁体中文',
     runInNewContext(body, h.context);
 
     h.getToggle().click();
-    assert.equal(h.getSettingsToggle().textContent, '⚙');
-    assert.equal(h.getMainView().hidden, false);
+    assert.equal(h.getSettingsToggle().children[0].textContent, '🔧');
+    assert.equal(h.getSettingsToggle().getAttribute('aria-expanded'), 'false');
     assert.equal(h.getSettingsView().hidden, true);
 
     h.getSettingsToggle().click();
-    assert.equal(h.getSettingsToggle().textContent, '←');
-    assert.equal(h.getMainView().hidden, true);
+    assert.equal(h.getSettingsToggle().getAttribute('aria-expanded'), 'true');
     assert.equal(h.getSettingsView().hidden, false);
 
     // 调整保留轮数 2 -> 3 -> 1
@@ -345,9 +341,8 @@ test('运行时：设置中支持调整保留轮数与切换香港繁体中文',
 
     // 切换香港繁体中文
     h.getLangButtons().hk.click();
-    assert.equal(h.getTitle(), '對話精簡');
     assert.equal(h.getStatus(), '已收起 3 輪');
-    assert.equal(h.getDisableButton().textContent, '本頁關閉');
+    assert.equal(h.getDisableButton().textContent, '本頁停用');
     assert.equal(h.getLangButtons().hk.getAttribute('aria-pressed'), 'true');
 });
 

@@ -1,10 +1,11 @@
 import { I18N, VERSION } from './constants.mjs';
 
 const PANEL_CSS = [
-    ':host{display:flex;flex-direction:column;align-items:center;gap:6px;--bg:rgba(28,30,34,.88);--surface:rgba(255,255,255,.07);--surface-hover:rgba(255,255,255,.13);--border:rgba(255,255,255,.12);--text:#f2f4f7;--muted:#98a2b3;--accent:#8ab4f8;--accent-bg:rgba(138,180,248,.18);--accent-border:rgba(138,180,248,.4);--ok:#6dd58c;--warn:#fdd663;--danger:#f28b82;--danger-bg:rgba(242,139,130,.12);--shadow:0 12px 36px rgba(0,0,0,.42);font:12px/1.4 system-ui,-apple-system,"SF Pro Text","Segoe UI","PingFang HK","Microsoft YaHei UI",sans-serif;color:var(--text);-webkit-font-smoothing:antialiased}',
-    '@media (prefers-color-scheme:light){:host{--bg:rgba(255,255,255,.88);--surface:rgba(15,23,42,.05);--surface-hover:rgba(15,23,42,.09);--border:rgba(15,23,42,.1);--text:#1d1d1f;--muted:#6e6e73;--accent:#0b57d0;--accent-bg:rgba(11,87,208,.1);--accent-border:rgba(11,87,208,.28);--ok:#1e8e3e;--warn:#c56a00;--danger:#d93025;--danger-bg:rgba(217,48,37,.08);--shadow:0 12px 32px rgba(15,23,42,.15)}}',
+    ':host{display:flex;flex-direction:column;align-items:center;gap:6px;--bg:rgba(28,30,34,.88);--surface:rgba(255,255,255,.07);--surface-hover:rgba(255,255,255,.13);--border:rgba(255,255,255,.12);--text:#f2f4f7;--muted:#98a2b3;--accent:#8ab4f8;--accent-solid:#3b82f6;--accent-bg:rgba(138,180,248,.18);--accent-border:rgba(138,180,248,.4);--ok:#6dd58c;--warn:#fdd663;--danger:#f28b82;--danger-bg:rgba(242,139,130,.12);--shadow:0 12px 36px rgba(0,0,0,.42);font:12px/1.4 system-ui,-apple-system,"SF Pro Text","Segoe UI","PingFang HK","Microsoft YaHei UI",sans-serif;color:var(--text);-webkit-font-smoothing:antialiased}',
+    '@media (prefers-color-scheme:light){:host{--bg:rgba(255,255,255,.88);--surface:rgba(15,23,42,.05);--surface-hover:rgba(15,23,42,.09);--border:rgba(15,23,42,.1);--text:#1d1d1f;--muted:#6e6e73;--accent:#0b57d0;--accent-solid:#0b57d0;--accent-bg:rgba(11,87,208,.1);--accent-border:rgba(11,87,208,.28);--ok:#1e8e3e;--warn:#c56a00;--danger:#d93025;--danger-bg:rgba(217,48,37,.08);--shadow:0 12px 32px rgba(15,23,42,.15)}}',
     '*,*::before,*::after{box-sizing:border-box}',
     '@keyframes gfl-in{from{opacity:0;transform:translateY(-47%) scale(.96)}to{opacity:1;transform:translateY(-50%) scale(1)}}',
+    '@keyframes gfl-drop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}',
     '#toggle{position:relative;width:34px;height:34px;padding:0;border-radius:50%;background:var(--bg);color:var(--text);border:1px solid var(--border);box-shadow:var(--shadow);backdrop-filter:blur(16px);font:600 13px/1 system-ui,-apple-system,"SF Pro Display","Segoe UI",sans-serif;opacity:.48;cursor:pointer;transition:opacity .16s,background .16s,border-color .16s,transform .12s}',
     '#toggle:hover,#toggle:focus-visible,#toggle[aria-expanded="true"]{opacity:1;background:var(--surface-hover);border-color:var(--accent-border);outline:none}',
     '#toggle:active{transform:scale(.94)}',
@@ -13,32 +14,37 @@ const PANEL_CSS = [
     '.badge-dot[data-state="paused"]{background:var(--warn)}',
     '.rail{position:relative;width:4px;height:56px;border-radius:999px;background:var(--surface);border:1px solid var(--border);overflow:hidden;opacity:.72;pointer-events:none}',
     '.rail-thumb{position:absolute;left:0;right:0;top:0;height:100%;border-radius:999px;background:var(--accent);transition:top .2s ease,height .2s ease}',
-    'section{position:absolute;right:44px;top:50%;transform:translateY(-50%);width:216px;padding:12px;background:var(--bg);backdrop-filter:blur(20px);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);animation:gfl-in .15s ease-out}',
+    'section.popover{position:absolute;right:44px;top:50%;transform:translateY(-50%);width:196px;animation:gfl-in .15s ease-out}',
     'section[hidden],[hidden]{display:none}',
-    'header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:9px;margin-bottom:10px;border-bottom:1px solid var(--border)}',
-    '.title{font-size:12.5px;font-weight:600;letter-spacing:.01em}',
+    '.capsule{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:999px;background:var(--bg);border:1px solid var(--border);box-shadow:var(--shadow);backdrop-filter:blur(20px)}',
+    '.dot{width:7px;height:7px;margin-left:3px;border-radius:50%;flex-shrink:0;background:var(--muted);transition:background .18s}',
+    '.dot[data-state="active"]{background:var(--ok)}',
+    '.dot[data-state="paused"]{background:var(--warn)}',
     'button{background:var(--surface);color:var(--text);border:1px solid var(--border);cursor:pointer;font:inherit;white-space:nowrap;transition:background .15s,border-color .15s,color .15s,opacity .15s}',
     'button:hover:not(:disabled),button:focus-visible:not(:disabled){background:var(--surface-hover);outline:none}',
     'button:disabled{opacity:.35;cursor:not-allowed}',
-    '.icon-btn{width:26px;height:26px;padding:0;border-radius:50%;border-color:transparent;background:transparent;color:var(--muted);font-size:14px;line-height:1;display:flex;align-items:center;justify-content:center}',
-    '.icon-btn:hover:not(:disabled),.icon-btn:focus-visible:not(:disabled){background:var(--surface);color:var(--text)}',
-    '.actions{display:grid;grid-template-columns:1fr 1fr;gap:6px}',
-    '.actions button{padding:8px;border-radius:10px;font-size:12px}',
-    '.actions button.primary{background:var(--accent-bg);color:var(--accent);border-color:var(--accent-border);font-weight:500}',
-    '.summary{margin:9px 0 0;font-size:11.5px;line-height:1.4;color:var(--muted);text-align:center}',
-    '.settings{display:flex;flex-direction:column;gap:8px}',
-    '.row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:10px;background:var(--surface);border:1px solid var(--border);font-size:11.5px}',
-    '.stepper{display:flex;align-items:center;gap:6px}',
-    '.stepper button{width:24px;height:24px;padding:0;border-radius:50%;line-height:1;font-size:13px}',
-    '.stepper span{min-width:16px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}',
-    '.seg{display:flex;padding:2px;border-radius:8px;background:var(--bg);border:1px solid var(--border);gap:2px}',
-    '.seg button{padding:3px 8px;border:none;border-radius:6px;background:transparent;color:var(--muted);font-size:11px}',
-    '.seg button[aria-pressed="true"]{background:var(--accent-bg);color:var(--accent);font-weight:500}',
-    '.settings-foot{display:flex;align-items:center;justify-content:space-between;padding-top:2px}',
-    '.danger{padding:3px 7px;border-radius:7px;border-color:transparent;background:transparent;font-size:11px;color:var(--muted)}',
+    '.seg{display:flex;padding:2px;border-radius:999px;background:var(--surface);border:1px solid var(--border);gap:2px}',
+    '.seg button{padding:3px 7px;border:none;border-radius:999px;background:transparent;color:var(--muted);font-size:11px;line-height:1.25}',
+    '.main-seg{flex:1}',
+    '.main-seg button{flex:1;padding:4px 6px;font-size:11.5px}',
+    '.main-seg button[aria-pressed="true"]{background:var(--accent-solid);color:#fff;font-weight:500}',
+    '.wrench-btn{width:24px;height:24px;padding:0;border-radius:50%;border-color:transparent;background:transparent;color:var(--muted);display:flex;align-items:center;justify-content:center;flex-shrink:0}',
+    '.wrench-btn:hover:not(:disabled),.wrench-btn:focus-visible:not(:disabled),.wrench-btn[aria-expanded="true"]{background:var(--surface-hover);color:var(--text)}',
+    '.wrench-icon{display:inline-block;font-size:12px;line-height:1;transform:scaleX(-1)}',
+    '.summary{margin:5px 0 0;padding:0 10px;font-size:11px;line-height:1.35;color:var(--muted);text-align:left}',
+    '.settings{margin-top:6px;padding:4px 10px 8px;border-radius:12px;background:var(--bg);border:1px solid var(--border);box-shadow:var(--shadow);backdrop-filter:blur(20px);animation:gfl-drop .15s ease-out}',
+    '.row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:11px}',
+    '.row-label{color:var(--muted);white-space:nowrap}',
+    '.stepper{display:flex;align-items:center;gap:5px}',
+    '.stepper button{width:20px;height:20px;padding:0;border-radius:50%;line-height:1;font-size:12px}',
+    '.stepper span{min-width:14px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums;font-size:11px}',
+    '.settings .seg button{padding:2px 6px;font-size:10.5px}',
+    '.settings .seg button[aria-pressed="true"]{background:var(--accent-bg);color:var(--accent);font-weight:500}',
+    '.settings-foot{display:flex;align-items:center;justify-content:space-between;padding-top:6px}',
+    '.danger{padding:2px 6px;border-radius:6px;border-color:transparent;background:transparent;font-size:11px;color:var(--muted)}',
     '.danger:hover:not(:disabled){background:var(--danger-bg);color:var(--danger)}',
-    '.ver{font-size:10.5px;color:var(--muted);opacity:.8}',
-    '@media (prefers-reduced-motion:reduce){section{animation:none}#toggle,button,.badge-dot,.rail-thumb{transition:none}}',
+    '.ver{font-size:10px;color:var(--muted);opacity:.8}',
+    '@media (prefers-reduced-motion:reduce){section.popover,.settings{animation:none}#toggle,button,.badge-dot,.dot,.rail-thumb{transition:none}}',
 ].join('');
 
 export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRounds, onSetMode, onSetLang, onDisable }) {
@@ -52,7 +58,6 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
 
     const initialCopy = I18N['zh-Hans'];
     let inSettings = false;
-    let lastCopy = initialCopy;
 
     const toggle = doc.createElement('button');
     toggle.id = 'toggle';
@@ -73,36 +78,42 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
     rail.append(railThumb);
 
     const panel = doc.createElement('section');
+    panel.className = 'popover';
     panel.hidden = true;
     panel.setAttribute('aria-label', initialCopy.panelLabel);
 
-    const header = doc.createElement('header');
-    const title = doc.createElement('span');
-    title.className = 'title';
-    title.textContent = initialCopy.title;
-    const settingsBtn = doc.createElement('button');
-    settingsBtn.className = 'icon-btn';
-    settingsBtn.textContent = '⚙';
-    settingsBtn.title = initialCopy.settings;
-    settingsBtn.setAttribute('aria-label', initialCopy.settings);
-    settingsBtn.setAttribute('aria-expanded', 'false');
-    header.append(title, settingsBtn);
+    const capsule = doc.createElement('div');
+    capsule.className = 'capsule';
+    const dot = doc.createElement('span');
+    dot.className = 'dot';
+    dot.setAttribute('data-state', 'idle');
 
-    const mainView = doc.createElement('div');
-    mainView.className = 'main';
-    const actions = doc.createElement('div');
-    actions.className = 'actions';
+    const mainSeg = doc.createElement('div');
+    mainSeg.className = 'seg main-seg';
     const collapseBtn = doc.createElement('button');
-    collapseBtn.className = 'primary';
     collapseBtn.textContent = initialCopy.collapse;
+    collapseBtn.setAttribute('aria-pressed', 'true');
     collapseBtn.addEventListener('click', () => onCollapse());
     const expandBtn = doc.createElement('button');
     expandBtn.textContent = initialCopy.expandAll;
+    expandBtn.setAttribute('aria-pressed', 'false');
     expandBtn.addEventListener('click', () => onExpandAll());
-    actions.append(collapseBtn, expandBtn);
+    mainSeg.append(collapseBtn, expandBtn);
+
+    const settingsBtn = doc.createElement('button');
+    settingsBtn.className = 'wrench-btn';
+    settingsBtn.title = initialCopy.settings;
+    settingsBtn.setAttribute('aria-label', initialCopy.settings);
+    settingsBtn.setAttribute('aria-expanded', 'false');
+    const wrenchIcon = doc.createElement('span');
+    wrenchIcon.className = 'wrench-icon';
+    wrenchIcon.textContent = '🔧';
+    settingsBtn.append(wrenchIcon);
+
+    capsule.append(dot, mainSeg, settingsBtn);
+
     const summary = doc.createElement('p');
     summary.className = 'summary';
-    mainView.append(actions, summary);
 
     const settingsView = doc.createElement('div');
     settingsView.className = 'settings';
@@ -111,6 +122,7 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
     const modeRow = doc.createElement('div');
     modeRow.className = 'row';
     const modeLabel = doc.createElement('span');
+    modeLabel.className = 'row-label';
     modeLabel.textContent = initialCopy.modeLabel;
     const modeSeg = doc.createElement('div');
     modeSeg.className = 'seg';
@@ -128,6 +140,7 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
     const roundsRow = doc.createElement('div');
     roundsRow.className = 'row';
     const roundsLabel = doc.createElement('span');
+    roundsLabel.className = 'row-label';
     roundsLabel.textContent = initialCopy.roundsLabel;
     const stepper = doc.createElement('div');
     stepper.className = 'stepper';
@@ -148,9 +161,10 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
     const langRow = doc.createElement('div');
     langRow.className = 'row';
     const langLabel = doc.createElement('span');
+    langLabel.className = 'row-label';
     langLabel.textContent = initialCopy.langLabel;
-    const seg = doc.createElement('div');
-    seg.className = 'seg';
+    const langSeg = doc.createElement('div');
+    langSeg.className = 'seg';
     const hansBtn = doc.createElement('button');
     hansBtn.textContent = '简体';
     hansBtn.setAttribute('aria-pressed', 'true');
@@ -159,8 +173,8 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
     hkBtn.textContent = '繁體';
     hkBtn.setAttribute('aria-pressed', 'false');
     hkBtn.addEventListener('click', () => onSetLang('zh-HK'));
-    seg.append(hansBtn, hkBtn);
-    langRow.append(langLabel, seg);
+    langSeg.append(hansBtn, hkBtn);
+    langRow.append(langLabel, langSeg);
 
     const settingsFoot = doc.createElement('div');
     settingsFoot.className = 'settings-foot';
@@ -174,23 +188,14 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
     settingsFoot.append(disableBtn, verLabel);
 
     settingsView.append(modeRow, roundsRow, langRow, settingsFoot);
-    panel.append(header, mainView, settingsView);
+    panel.append(capsule, summary, settingsView);
     root.append(css, toggle, rail, panel);
     doc.body.append(host);
 
-    function syncSettingsButton() {
-        const label = inSettings ? lastCopy.back : lastCopy.settings;
-        settingsBtn.textContent = inSettings ? '←' : '⚙';
-        settingsBtn.title = label;
-        settingsBtn.setAttribute('aria-label', label);
-        settingsBtn.setAttribute('aria-expanded', String(inSettings));
-    }
-
     function setSettingsOpen(value) {
         inSettings = Boolean(value);
-        mainView.hidden = inSettings;
         settingsView.hidden = !inSettings;
-        syncSettingsButton();
+        settingsBtn.setAttribute('aria-expanded', String(inSettings));
     }
 
     function setOpen(value) {
@@ -215,12 +220,11 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
     doc.addEventListener('click', outside);
 
     function render(vm) {
-        lastCopy = vm.copy;
         toggle.title = vm.copy.toggleTitle;
         toggle.setAttribute('aria-label', vm.copy.toggleTitle);
         panel.setAttribute('aria-label', vm.copy.panelLabel);
-        title.textContent = vm.copy.title;
-        syncSettingsButton();
+        settingsBtn.title = vm.copy.settings;
+        settingsBtn.setAttribute('aria-label', vm.copy.settings);
         collapseBtn.textContent = vm.copy.collapse;
         expandBtn.textContent = vm.copy.expandAll;
         modeLabel.textContent = vm.copy.modeLabel;
@@ -234,8 +238,11 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
         plusBtn.setAttribute('aria-label', vm.copy.plusTitle);
         disableBtn.textContent = vm.copy.disable;
 
-        summary.textContent = vm.summary;
+        dot.setAttribute('data-state', vm.state);
         toggleDot.setAttribute('data-state', vm.state);
+        collapseBtn.setAttribute('aria-pressed', String(vm.isCollapsedMode));
+        expandBtn.setAttribute('aria-pressed', String(!vm.isCollapsedMode));
+        summary.textContent = vm.summary;
         autoBtn.setAttribute('aria-pressed', String(vm.mode === 'auto'));
         manualBtn.setAttribute('aria-pressed', String(vm.mode === 'manual'));
         roundsValue.textContent = String(vm.keepRounds);

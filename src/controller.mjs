@@ -128,6 +128,7 @@ export function createController({ doc, win, onViewModel }) {
         return {
             lang,
             mode,
+            isCollapsedMode: active,
             copy,
             state,
             badgeText,
