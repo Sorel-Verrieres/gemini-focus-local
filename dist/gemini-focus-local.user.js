@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gemini Focus Local
 // @namespace    local.matrix.gemini.focus
-// @version      1.3.0
+// @version      1.4.0
 // @description  精简显示长对话中的较早内容，支持逐轮展开，轻巧安静。
 // @author       Sorel-Verrieres
 // @license      GPL-3.0-or-later
@@ -29,7 +29,7 @@
     const TOP_EXPAND_PX = 280;
     const BOTTOM_COLLAPSE_PX = 320;
     const DRAG_PAUSE_MS = 2500;
-    const VERSION = '1.3.0';
+    const VERSION = '1.4.0';
 
     const I18N = {
         'zh-Hans': {
@@ -899,6 +899,10 @@
         const dot = doc.createElement('span');
         dot.className = 'dot';
         dot.setAttribute('data-state', 'idle');
+        dot.setAttribute('role', 'status');
+        dot.setAttribute('aria-live', 'polite');
+        dot.title = initialCopy.badgeIdle;
+        dot.setAttribute('aria-label', initialCopy.badgeIdle);
 
         const mainSeg = doc.createElement('div');
         mainSeg.className = 'seg main-seg';
@@ -1064,6 +1068,8 @@
             disableBtn.textContent = vm.copy.disable;
 
             dot.setAttribute('data-state', vm.state);
+            dot.title = vm.badgeText;
+            dot.setAttribute('aria-label', vm.badgeText);
             collapseBtn.setAttribute('aria-pressed', String(vm.isCollapsedMode));
             expandBtn.setAttribute('aria-pressed', String(!vm.isCollapsedMode));
             autoBtn.setAttribute('aria-pressed', String(vm.mode === 'auto'));

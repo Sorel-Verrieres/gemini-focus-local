@@ -104,6 +104,10 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
     const dot = doc.createElement('span');
     dot.className = 'dot';
     dot.setAttribute('data-state', 'idle');
+    dot.setAttribute('role', 'status');
+    dot.setAttribute('aria-live', 'polite');
+    dot.title = initialCopy.badgeIdle;
+    dot.setAttribute('aria-label', initialCopy.badgeIdle);
 
     const mainSeg = doc.createElement('div');
     mainSeg.className = 'seg main-seg';
@@ -269,6 +273,8 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
         disableBtn.textContent = vm.copy.disable;
 
         dot.setAttribute('data-state', vm.state);
+        dot.title = vm.badgeText;
+        dot.setAttribute('aria-label', vm.badgeText);
         collapseBtn.setAttribute('aria-pressed', String(vm.isCollapsedMode));
         expandBtn.setAttribute('aria-pressed', String(!vm.isCollapsedMode));
         autoBtn.setAttribute('aria-pressed', String(vm.mode === 'auto'));

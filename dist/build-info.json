@@ -1,7 +1,7 @@
 {
   "name": "gemini-focus-local",
-  "version": "1.3.0",
-  "bytes": 47924,
-  "sha256": "3cc5620e77f302f4d26f2a8fec7780a71ae240a95a442ce233333165b90bbd9e",
+  "version": "1.4.0",
+  "bytes": 48219,
+  "sha256": "a6a016eb9ac4aa4aec06c30c85431f9baeb65c07b0bb6f982cf8b357f88686ae",
   "generatedBy": "build/build.mjs"
 }

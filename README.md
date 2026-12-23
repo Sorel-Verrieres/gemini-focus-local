@@ -1,114 +1,91 @@
 # gemini-focus-local
 
-> 非官方个人开源用户脚本，与 Google 无关。基于 GPL-3.0-or-later 协议开源。
+`dist/gemini-focus-local.user.js` 是一个面向 Google Gemini 网页端的 Tampermonkey 用户脚本（当前版本 `v1.4.0`）：通过 `content-visibility: auto` 与滑动窗口收起较早对话轮次，并提供手动「深度释放」移除旧轮 DOM 节点，降低长对话渲染卡顿与界面负担。
 
-Gemini 页面「本地减负」用户脚本的工程化工作区。把单文件 userscript 变成
-**可构建、可校验、可回滚**的小项目：源码与产物分离，版本号单一来源，
-交付前自动跑静态测试，历史版本留快照。
+> 非官方个人开源脚本，与 Google 无关。基于 `GPL-3.0-or-later` 协议开源。
 
-- 当前版本：见 `VERSION`（v1.3.0）
-- 交付产物：`dist/gemini-focus-local.user.js`
-- 运行环境：Chrome / Edge + 篡改猴（Tampermonkey）
+## 快速开始
 
-## 这个脚本做什么
+### 1. 直接安装
 
-在 `https://gemini.google.com/*` 页面上，把「最后一轮对话之前」的
-`user-query` / `model-response` 节点加上一个私有属性，并用一条 CSS 规则
-`[<token>="hidden"]{display:none!important}` 隐藏它们，从而降低长会话的渲染负担。
+在已安装 Tampermonkey（Chrome / Edge）的浏览器中打开以下直链，按提示点击「安装」或「更新」：
 
-它**不做**这些事：不发网络请求、不读 cookie、不写 localStorage、不碰输入框、
-不拦截键盘、不监听 MutationObserver、不修改对话内容、不卸载会话历史。
-
-面板（右侧半透明圆形 **G** 触发球，下方附轻量位置进度条）展开为一条极简胶囊：`状态点` + `精简 / 全部` 分段控件 + 镜像扳手图标；点扳手在下方展开同宽行式设置（模式、保留轮数、简体 / 繁體 HK 语言、`本页停用`）。
-
-## 目录结构
-
-```
-gemini-focus-local/
-├─ VERSION                  # 版本号唯一来源
-├─ package.json             # 脚本入口（build / check / test / verify / backup）
-├─ src/                    # 零依赖模块化源码（由 build/build.mjs 按顺序打包）
-│  ├─ header.txt           # userscript 头部模板（__VERSION__ 占位符）
-│  ├─ constants.mjs        # 常量与纯用户向文案字典
-│  ├─ domain.mjs           # 纯业务逻辑（轮次切分、保护判定、Shadow DOM 焦点穿透）
-│  ├─ controller.mjs       # 状态与副作用协调器（输出纯 ViewModel）
-│  ├─ ui.mjs               # Shadow DOM 面板视图层（<dl> 状态卡片，无 JSON 暴露）
-│  └─ index.mjs            # 装配入口（幂等守卫与挂载）
-├─ build/
-│  ├─ build.mjs             # 注入版本号 + 头部校验 + 禁止项扫描 + vm.Script 语法检查 + 生成 dist（支持 --check）
-│  └─ policy.mjs            # build 与 test 共享的策略常量（头部、禁用 API、产物清单）
-├─ dist/                    # 交付产物（进 git，方便直接安装/对照哈希）
-│  ├─ gemini-focus-local.user.js
-│  ├─ gemini-focus-local.meta.js
-│  ├─ SHA256SUMS.txt
-│  └─ build-info.json
-├─ test/
-│  ├─ domain.test.mjs       # node:test 纯业务规则单元测试，零依赖，5 条用例
-│  ├─ static.test.mjs       # node:test 静态契约测试，零依赖，13 条断言组
-│  └─ runtime.test.mjs      # node:test + vm 极简 DOM 桩运行时行为测试，零依赖，15 条用例
-├─ tools/
-│  ├─ verify.ps1            # 构建一致性 + 静态测试 + 打印哈希
-│  ├─ install.ps1           # 校验 → 可选复制到剪贴板 → 打开产物位置 + 手动安装步骤
-│  ├─ backup.ps1            # 把当前 dist 快照到 backups/<version>-<时间戳>/
-│  └─ restore.ps1           # -List 列出快照；-From <快照> 回滚（先自动备份当前产物）
-├─ backups/                 # 本地版本档案（不进 git）
-└─ docs/
-   ├─ ARCHITECTURE.md       # 运行模型、状态机、性能账、为什么不做某些事
-   ├─ INSTALL.md            # 安装 / 更新 / 多浏览器 / 卸载
-   ├─ TESTPLAN.md           # 人工验收清单 + 自动化覆盖范围
-   ├─ KNOWN-ISSUES.md       # 已知限制与上游页面变化风险
-   └─ TESTPLAN.md           # 人工验收清单 + 自动化覆盖范围
+```text
+https://raw.githubusercontent.com/Sorel-Verrieres/gemini-focus-local/main/dist/gemini-focus-local.user.js
 ```
 
-## 常用命令
+### 2. 从源码构建与校验
+
+环境要求：Node.js `>= 18`（仅构建与校验需要，运行脚本不需要）。
 
 ```powershell
-npm run build     # src -> dist（注入版本号、校验头部与禁止项）
-npm run check     # 只校验 dist 是否与 src 同步（CI 用，退出码非 0 表示过期）
-npm test          # 静态测试：头部字段、禁止 API、幂等守卫、哈希一致、src/dist 同步
-npm run verify    # check + test
-npm run backup    # 快照当前产物到 backups/
-npm run release   # verify + backup（发版用）
+npm run build     # src/ -> dist/
+npm run verify    # 构建一致性 + 单元/运行时/静态测试
 ```
 
-PowerShell 包装：
+Windows 下可使用 PowerShell 包装脚本（同时检查 `.ps1` 语法并把产物按 UTF-8 复制到剪贴板）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/verify.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/install.ps1 -Clipboard
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/restore.ps1 -List
 ```
 
-## 改代码的标准流程
+## Non-Goals 与边界
 
-1. 改 `src/gemini-focus-local.user.js`（不要直接改 `dist/`，它会被覆盖）。
-2. 若行为变化，同步升 `VERSION` 和 `package.json` 的 `version`（两者不一致时 `build` 直接失败）。
-3. `npm run build` → `npm run verify`。
-4. `npm run backup` 留一份快照，再用 `tools/install.ps1` 粘贴进篡改猴。
-5. 在 Gemini 页面上点「G → 诊断」，确认 `version` 与 `VERSION` 一致。
+本脚本只做本地显示层精简与按需 DOM 清理，**不承诺**也不做以下事项：
 
-## 回滚
+- **无法回收 Angular 框架的 JS 堆内存**：`display: none` 与 `content-visibility: auto` 只降低布局与绘制开销；「深度释放」可移除较早 DOM 节点，但刷新前仍会保留框架自身持有的会话对象。对话过长导致内存过高时，仍需新开会话。
+- **零网络、零存储、零输入干扰**：不发起任何网络请求，不读写 `cookie` / `localStorage` / `sessionStorage` / `indexedDB`，不向页面输入框写入内容，不监听全局键盘或 `MutationObserver`。
+- **依赖上游 DOM 选择器**：仅识别 `user-query` 与 `model-response`；若 Google 改版更换标签名，脚本会退回待命状态而不隐藏内容。
+- **不自动删除对话节点**：「深度释放」仅在用户于扳手设置中手动点击「释放」时触发，刷新页面即可恢复完整历史。
 
-```powershell
-# 1) 看有哪些快照
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/restore.ps1 -List
-# 2) 回到某个快照（会先把当前 dist 存成 backups/pre-restore-<时间戳>/）
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/restore.ps1 -From '3.0.0-20261219-xxxxxx'
-# 3) 重新粘贴到篡改猴
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/install.ps1 -NoVerify
+## 使用说明
+
+页面右侧中部出现半透明圆形 **G** 按钮（下方竖向轨道仅在存在被收起轮次时显示，用于提示当前窗口位置）：
+
+- **主胶囊**：状态点 + `精简 / 全部` 分段控件 + 扳手图标。
+- **设置面板（点扳手展开）**：模式（`自动` / `手动`）、保留轮数（默认 `2` 轮）、语言（`简体` / `繁體` 香港标准）、`深度释放`（手动移除较早未保护轮次 DOM）、`本页停用` 与版本号。
+- **滑动窗口**：上滑接近顶部时窗口前移显示更早一轮并隐藏下方多余最新轮；滑回底部附近时回到最新窗口。
+
+## 基准与验证范围
+
+- 自动化校验环境：Node.js `v22.23.2`、Windows PowerShell 5.1（GitHub Actions 矩阵覆盖 Node 18 / 20 / 22）。
+- 性能与内存实测数据：（需作者补充：CPU / 内存 / 浏览器版本与百轮对话实测前后的内存与帧率对比）。
+
+## 目录结构
+
+```text
+gemini-focus-local/
+├─ VERSION                  # 版本号唯一来源（1.4.0）
+├─ package.json             # build / check / test / verify / backup / release
+├─ src/                     # 零依赖模块化源码
+│  ├─ header.txt            # userscript 头部模板
+│  ├─ constants.mjs         # 常量与简体 / 香港繁体文案字典
+│  ├─ domain.mjs            # 纯业务规则（轮次切分、滑动窗口、保护判定）
+│  ├─ controller.mjs        # 状态、滚动锚点补偿、深度释放与副作用协调
+│  ├─ ui.mjs                # Shadow DOM 胶囊与行式设置面板
+│  └─ index.mjs             # 幂等守卫与挂载入口
+├─ build/
+│  ├─ build.mjs             # 确定性打包、策略校验与 vm.Script 语法检查
+│  └─ policy.mjs            # 构建与测试共享的头部与禁用 API 策略
+├─ dist/                    # 交付产物（user.js / meta.js / SHA256SUMS.txt / build-info.json）
+├─ test/                    # node:test 零依赖测试（domain / runtime / static）
+├─ tools/                   # verify.ps1 / install.ps1 / backup.ps1 / restore.ps1
+└─ docs/                    # ARCHITECTURE.md / INSTALL.md / KNOWN-ISSUES.md / TESTPLAN.md
 ```
 
-想连源码一起回到旧版：`git log --oneline -- src/` 找到提交后
-`git checkout <commit> -- src/ VERSION package.json`，再 `npm run build`。
+## 安全边界
 
-## 安全边界（已写进构建校验，违反即构建失败）
+构建脚本（`build/build.mjs` + `build/policy.mjs`）会阻断以下违规项：
 
-| 禁止项 | 原因 |
+| 类别 | 禁止项 |
 | --- | --- |
-| `fetch(` / `XMLHttpRequest` / `WebSocket` / `EventSource` / `GM_xmlhttpRequest` | 脚本不得有任何网络出口 |
-| `eval(` / `new Function` | 不引入动态代码执行 |
-| `document.cookie` / `localStorage` / `sessionStorage` / `indexedDB` | 不读不写站点与浏览器存储 |
-| `execCommand(` / `.dispatchEvent(` / `navigator.clipboard` | 不干扰输入与页面事件流 |
-| 任意 `.value =`（仅面板内诊断 textarea 例外） | 不写页面输入框 |
+| 网络与存储 | `fetch(` / `XMLHttpRequest` / `WebSocket` / `EventSource` / `GM_xmlhttpRequest` / `document.cookie` / `localStorage` / `sessionStorage` / `indexedDB` / `chrome.identity` |
+| 动态执行 | `eval(` / `new Function` |
+| 输入干扰 | `execCommand(` / `.dispatchEvent(` / `ClipboardItem` / `navigator.clipboard` / 任意 `.value =` |
 
-`@grant none`、`@noframes`、单一 `@match` 也由构建脚本强制检查。
+同时强制校验 `@grant none`、`@noframes`、单一 `@match https://gemini.google.com/*` 与幂等守卫。
+
+## 许可证
+
+[GPL-3.0-or-later](./LICENSE) — Copyright (C) 2026 Sorel-Verrieres
