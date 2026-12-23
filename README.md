@@ -4,6 +4,12 @@
 
 > 非官方个人开源脚本，与 Google 无关。基于 `GPL-3.0-or-later` 协议开源。
 
+## 界面预览
+
+![Gemini Focus Local 胶囊与设置面板预览](./docs/assets/ui-preview.png)
+
+上图为 `dist/gemini-focus-local.user.js` 在空白深色画布上的真实 Shadow DOM 渲染输出（含 `G` 触发球、竖向位置轨道、主胶囊与展开后的设置面板）。
+
 ## 快速开始
 
 ### 1. 直接安装
@@ -52,6 +58,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/install.ps1 -Clipboard
 - 自动化校验环境：Node.js `v22.23.2`、Windows PowerShell 5.1（GitHub Actions 矩阵覆盖 Node 18 / 20 / 22）。
 - 性能与内存实测数据：（需作者补充：CPU / 内存 / 浏览器版本与百轮对话实测前后的内存与帧率对比）。
 
+## 架构概览
+
+```mermaid
+flowchart LR
+  subgraph Build["构建期（零依赖）"]
+    SRC["src/*.mjs + header.txt"] --> BUILD["build/build.mjs"]
+    POLICY["build/policy.mjs"] --> BUILD
+    BUILD --> DIST["dist/gemini-focus-local.user.js"]
+  end
+
+  subgraph Runtime["运行期（浏览器本地）"]
+    DOM["Gemini DOM / Scroll / Drag"] --> DOMAIN["domain.mjs\n滑动窗口与保护判定"]
+    DOMAIN --> CTRL["controller.mjs\n状态、锚点补偿、深度释放"]
+    CTRL --> UI["ui.mjs\nShadow DOM 胶囊与设置面板"]
+  end
+```
+
 ## 目录结构
 
 ```text
@@ -71,7 +94,7 @@ gemini-focus-local/
 ├─ dist/                    # 交付产物（user.js / meta.js / SHA256SUMS.txt / build-info.json）
 ├─ test/                    # node:test 零依赖测试（domain / runtime / static）
 ├─ tools/                   # verify.ps1 / install.ps1 / backup.ps1 / restore.ps1
-└─ docs/                    # ARCHITECTURE.md / INSTALL.md / KNOWN-ISSUES.md / TESTPLAN.md
+└─ docs/                    # ARCHITECTURE.md / INSTALL.md / KNOWN-ISSUES.md / TESTPLAN.md / assets/
 ```
 
 ## 安全边界
