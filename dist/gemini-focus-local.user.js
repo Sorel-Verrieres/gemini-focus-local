@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gemini Focus Local
 // @namespace    local.matrix.gemini.focus
-// @version      1.2.2
+// @version      1.3.0
 // @description  精简显示长对话中的较早内容，支持逐轮展开，轻巧安静。
 // @author       Sorel-Verrieres
 // @license      GPL-3.0-or-later
@@ -29,7 +29,7 @@
     const TOP_EXPAND_PX = 280;
     const BOTTOM_COLLAPSE_PX = 320;
     const DRAG_PAUSE_MS = 2500;
-    const VERSION = '1.2.2';
+    const VERSION = '1.3.0';
 
     const I18N = {
         'zh-Hans': {
@@ -47,6 +47,9 @@
             manualIdle: '手动模式',
             roundsLabel: '保留轮数',
             langLabel: '语言',
+            deepReleaseLabel: '深度释放',
+            deepReleaseBtn: '释放',
+            deepReleaseTitle: '移除较早对话以释放内存（刷新可恢复）',
             minusTitle: '减少一轮',
             plusTitle: '增加一轮',
             badgeActive: '运行中',
@@ -78,6 +81,9 @@
             manualIdle: '手動模式',
             roundsLabel: '保留輪數',
             langLabel: '語言',
+            deepReleaseLabel: '深度釋放',
+            deepReleaseBtn: '釋放',
+            deepReleaseTitle: '移除較早對話以釋放記憶體（重新整理可恢復）',
             minusTitle: '減少一輪',
             plusTitle: '增加一輪',
             badgeActive: '運行中',
@@ -236,7 +242,7 @@
 
     function createController({ doc, win, onViewModel }) {
         const pageStyle = doc.createElement('style');
-        pageStyle.textContent = `[${TOKEN}="hidden"]{display:none!important}`;
+        pageStyle.textContent = `user-query,model-response{content-visibility:auto;contain-intrinsic-size:auto 320px}[${TOKEN}="hidden"]{display:none!important}`;
         (doc.head || doc.documentElement).append(pageStyle);
 
         const changed = new Map();
@@ -346,6 +352,7 @@
                 keepRounds,
                 canDecrease: keepRounds > 1,
                 canIncrease: totalRounds === 0 || keepRounds < totalRounds,
+                canDeepRelease: totalRounds > keepRounds,
                 rail: computeRail(totalRounds, windowStart, windowEnd, hiddenRoundCount),
                 version: VERSION,
                 resetPanel,
@@ -696,6 +703,40 @@
             }
         }
 
+        function deepRelease() {
+            try {
+                const plan = computeHidePlan({
+                    messages: collectTopLevelMessages(doc),
+                    keepRounds,
+                    windowOffset: 0,
+                    legacyDetected: hasLegacy(),
+                    activeEl: getDeepActiveElement(doc),
+                    selection: typeof win.getSelection === 'function' ? win.getSelection() : null,
+                });
+                if (plan.kind !== 'ready' || plan.desiredToHide.size === 0) return;
+
+                for (const node of plan.desiredToHide) {
+                    changed.delete(node);
+                    try {
+                        if (typeof node.remove === 'function') node.remove();
+                    } catch (_err) {
+                        // Ignore nodes already detached by the page.
+                    }
+                }
+                windowOffset = 0;
+                lastWindowStart = 0;
+                resetIdle();
+                if (active) {
+                    safeApply({ force: true });
+                } else {
+                    const totalRounds = groupRounds(collectTopLevelMessages(doc)).length;
+                    emit({ state: 'paused', summaryKey: 'pausedManual', totalRounds });
+                }
+            } catch (_err) {
+                emit({ state: 'paused', summaryKey: 'actionError', totalRounds: 0 });
+            }
+        }
+
         function setLang(nextLang) {
             lang = nextLang === 'zh-HK' ? 'zh-HK' : 'zh-Hans';
             resetIdle();
@@ -751,7 +792,7 @@
             pageStyle.remove();
         }
 
-        return { collapseOld, expandAll, stepRounds, setMode, setLang, start, destroy };
+        return { collapseOld, expandAll, stepRounds, setMode, setLang, deepRelease, start, destroy };
     }
 
     const PANEL_CSS = [
@@ -790,6 +831,8 @@
         '.stepper span{min-width:14px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums;font-size:10.5px}',
         '.settings .seg button{padding:2px 6px;font-size:10.5px}',
         '.settings .seg button[aria-pressed="true"]{background:var(--accent-bg);color:var(--accent);font-weight:500}',
+        '.mini-btn{padding:2.5px 8px;border-radius:999px;font-size:10.5px;color:var(--muted)}',
+        '.mini-btn:hover:not(:disabled),.mini-btn:focus-visible:not(:disabled){background:var(--danger-bg);color:var(--danger);border-color:transparent}',
         '.settings-foot{display:flex;align-items:center;justify-content:space-between;padding-top:6px}',
         '.danger{padding:2px 6px;border-radius:6px;border-color:transparent;background:transparent;font-size:10.5px;color:var(--muted)}',
         '.danger:hover:not(:disabled){background:var(--danger-bg);color:var(--danger)}',
@@ -820,7 +863,7 @@
         return svg;
     }
 
-    function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRounds, onSetMode, onSetLang, onDisable }) {
+    function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRounds, onSetMode, onSetLang, onDeepRelease, onDisable }) {
         const host = doc.createElement('div');
         host.id = hostId;
         host.style.cssText = 'position:fixed;right:12px;top:45%;z-index:2147483647';
@@ -939,6 +982,20 @@
         langSeg.append(hansBtn, hkBtn);
         langRow.append(langLabel, langSeg);
 
+        const releaseRow = doc.createElement('div');
+        releaseRow.className = 'row';
+        const releaseLabel = doc.createElement('span');
+        releaseLabel.className = 'row-label';
+        releaseLabel.textContent = initialCopy.deepReleaseLabel;
+        const releaseBtn = doc.createElement('button');
+        releaseBtn.className = 'mini-btn';
+        releaseBtn.textContent = initialCopy.deepReleaseBtn;
+        releaseBtn.title = initialCopy.deepReleaseTitle;
+        releaseBtn.setAttribute('aria-label', initialCopy.deepReleaseTitle);
+        releaseBtn.disabled = true;
+        releaseBtn.addEventListener('click', () => onDeepRelease());
+        releaseRow.append(releaseLabel, releaseBtn);
+
         const settingsFoot = doc.createElement('div');
         settingsFoot.className = 'settings-foot';
         const disableBtn = doc.createElement('button');
@@ -950,7 +1007,7 @@
         verLabel.textContent = `v${VERSION}`;
         settingsFoot.append(disableBtn, verLabel);
 
-        settingsView.append(modeRow, roundsRow, langRow, settingsFoot);
+        settingsView.append(modeRow, roundsRow, langRow, releaseRow, settingsFoot);
         panel.append(capsule, settingsView);
         root.append(css, toggle, rail, panel);
         doc.body.append(host);
@@ -995,6 +1052,11 @@
             manualBtn.textContent = vm.copy.modeManual;
             roundsLabel.textContent = vm.copy.roundsLabel;
             langLabel.textContent = vm.copy.langLabel;
+            releaseLabel.textContent = vm.copy.deepReleaseLabel;
+            releaseBtn.textContent = vm.copy.deepReleaseBtn;
+            releaseBtn.title = vm.copy.deepReleaseTitle;
+            releaseBtn.setAttribute('aria-label', vm.copy.deepReleaseTitle);
+            releaseBtn.disabled = !vm.canDeepRelease;
             minusBtn.title = vm.copy.minusTitle;
             minusBtn.setAttribute('aria-label', vm.copy.minusTitle);
             plusBtn.title = vm.copy.plusTitle;
@@ -1046,6 +1108,7 @@
             onStepRounds: (delta) => controller.stepRounds(delta),
             onSetMode: (mode) => controller.setMode(mode),
             onSetLang: (lang) => controller.setLang(lang),
+            onDeepRelease: () => controller.deepRelease(),
             onDisable: () => {
                 controller.destroy();
                 ui.destroy();

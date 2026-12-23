@@ -71,6 +71,7 @@ function createDomHarness({
             }
         }
         remove() {
+            this.isConnected = false;
             if (this.id) byId.delete(this.id);
             if (this.parentElement) {
                 this.parentElement.children = this.parentElement.children.filter((c) => c !== this);
@@ -160,7 +161,7 @@ function createDomHarness({
         },
         querySelectorAll: (selector) => {
             if (throwOnQueryAll) throw new Error('DOM 异常');
-            if (selector === 'user-query,model-response') return nodes;
+            if (selector === 'user-query,model-response') return nodes.filter((n) => n.isConnected !== false);
             return [];
         },
         addEventListener: (type, fn) => {
@@ -226,8 +227,11 @@ function createDomHarness({
         const seg = getSettingsView().children[2].children[1];
         return { hans: seg.children[0], hk: seg.children[1] };
     }
+    function getDeepReleaseButton() {
+        return getSettingsView().children[3].children[1];
+    }
     function getDisableButton() {
-        return getSettingsView().children[3].children[0];
+        return getSettingsView().children[4].children[0];
     }
     function getRail() {
         const rail = getHost().shadowRoot.children.find((c) => c.className === 'rail');
@@ -268,6 +272,7 @@ function createDomHarness({
         getModeButtons,
         getStepper,
         getLangButtons,
+        getDeepReleaseButton,
         getDisableButton,
         getRail,
         getFocused: () => focusedElement,
@@ -290,6 +295,7 @@ test('运行时：G 触发球、默认保留 2 轮、支持精简与完全卸载
     assert.equal(h.getToggle().textContent, 'G');
     assert.equal(h.getToggle().children.length, 0);
     assert.equal(h.getPanel().children.some((c) => c.className === 'summary'), false);
+    assert.match(h.head.children[0].textContent, /content-visibility:auto/);
     assert.equal(h.nodes[0].getAttribute(TOKEN), 'hidden');
     assert.equal(h.nodes[1].getAttribute(TOKEN), 'hidden');
     assert.equal(h.nodes[2].getAttribute(TOKEN), null);
@@ -547,4 +553,24 @@ test('运行时：面板内按 Escape 收起面板并归还焦点给 G 触发球
     assert.equal(h.getPanel().hidden, true);
     assert.equal(h.getToggle().getAttribute('aria-expanded'), 'false');
     assert.equal(h.getFocused(), h.getToggle());
+});
+
+test('运行时：手动深度释放仅移除较早未保护轮次，并保留最新轮次', async () => {
+    const body = await loadBody();
+    const h = createDomHarness({ messages: makeRounds(4) });
+    runInNewContext(body, h.context);
+
+    const btn = h.getDeepReleaseButton();
+    assert.equal(btn.disabled, false);
+
+    btn.click();
+    // 第 1、2 轮被移除（isConnected=false），第 3、4 轮保留
+    assert.equal(h.nodes[0].isConnected, false);
+    assert.equal(h.nodes[1].isConnected, false);
+    assert.equal(h.nodes[2].isConnected, false);
+    assert.equal(h.nodes[3].isConnected, false);
+    assert.equal(h.nodes[4].isConnected, true);
+    assert.equal(h.nodes[6].isConnected, true);
+    // 剩余轮数 <= keepRounds，按钮自动禁用
+    assert.equal(btn.disabled, true);
 });

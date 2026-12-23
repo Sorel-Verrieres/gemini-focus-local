@@ -16,6 +16,7 @@ function mount() {
         onStepRounds: (delta) => controller.stepRounds(delta),
         onSetMode: (mode) => controller.setMode(mode),
         onSetLang: (lang) => controller.setLang(lang),
+        onDeepRelease: () => controller.deepRelease(),
         onDisable: () => {
             controller.destroy();
             ui.destroy();

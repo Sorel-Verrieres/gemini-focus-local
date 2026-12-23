@@ -26,7 +26,7 @@ import {
 
 export function createController({ doc, win, onViewModel }) {
     const pageStyle = doc.createElement('style');
-    pageStyle.textContent = `[${TOKEN}="hidden"]{display:none!important}`;
+    pageStyle.textContent = `user-query,model-response{content-visibility:auto;contain-intrinsic-size:auto 320px}[${TOKEN}="hidden"]{display:none!important}`;
     (doc.head || doc.documentElement).append(pageStyle);
 
     const changed = new Map();
@@ -136,6 +136,7 @@ export function createController({ doc, win, onViewModel }) {
             keepRounds,
             canDecrease: keepRounds > 1,
             canIncrease: totalRounds === 0 || keepRounds < totalRounds,
+            canDeepRelease: totalRounds > keepRounds,
             rail: computeRail(totalRounds, windowStart, windowEnd, hiddenRoundCount),
             version: VERSION,
             resetPanel,
@@ -486,6 +487,40 @@ export function createController({ doc, win, onViewModel }) {
         }
     }
 
+    function deepRelease() {
+        try {
+            const plan = computeHidePlan({
+                messages: collectTopLevelMessages(doc),
+                keepRounds,
+                windowOffset: 0,
+                legacyDetected: hasLegacy(),
+                activeEl: getDeepActiveElement(doc),
+                selection: typeof win.getSelection === 'function' ? win.getSelection() : null,
+            });
+            if (plan.kind !== 'ready' || plan.desiredToHide.size === 0) return;
+
+            for (const node of plan.desiredToHide) {
+                changed.delete(node);
+                try {
+                    if (typeof node.remove === 'function') node.remove();
+                } catch (_err) {
+                    // Ignore nodes already detached by the page.
+                }
+            }
+            windowOffset = 0;
+            lastWindowStart = 0;
+            resetIdle();
+            if (active) {
+                safeApply({ force: true });
+            } else {
+                const totalRounds = groupRounds(collectTopLevelMessages(doc)).length;
+                emit({ state: 'paused', summaryKey: 'pausedManual', totalRounds });
+            }
+        } catch (_err) {
+            emit({ state: 'paused', summaryKey: 'actionError', totalRounds: 0 });
+        }
+    }
+
     function setLang(nextLang) {
         lang = nextLang === 'zh-HK' ? 'zh-HK' : 'zh-Hans';
         resetIdle();
@@ -541,5 +576,5 @@ export function createController({ doc, win, onViewModel }) {
         pageStyle.remove();
     }
 
-    return { collapseOld, expandAll, stepRounds, setMode, setLang, start, destroy };
+    return { collapseOld, expandAll, stepRounds, setMode, setLang, deepRelease, start, destroy };
 }

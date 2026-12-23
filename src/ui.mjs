@@ -36,6 +36,8 @@ const PANEL_CSS = [
     '.stepper span{min-width:14px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums;font-size:10.5px}',
     '.settings .seg button{padding:2px 6px;font-size:10.5px}',
     '.settings .seg button[aria-pressed="true"]{background:var(--accent-bg);color:var(--accent);font-weight:500}',
+    '.mini-btn{padding:2.5px 8px;border-radius:999px;font-size:10.5px;color:var(--muted)}',
+    '.mini-btn:hover:not(:disabled),.mini-btn:focus-visible:not(:disabled){background:var(--danger-bg);color:var(--danger);border-color:transparent}',
     '.settings-foot{display:flex;align-items:center;justify-content:space-between;padding-top:6px}',
     '.danger{padding:2px 6px;border-radius:6px;border-color:transparent;background:transparent;font-size:10.5px;color:var(--muted)}',
     '.danger:hover:not(:disabled){background:var(--danger-bg);color:var(--danger)}',
@@ -66,7 +68,7 @@ function createWrenchIcon(doc) {
     return svg;
 }
 
-export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRounds, onSetMode, onSetLang, onDisable }) {
+export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRounds, onSetMode, onSetLang, onDeepRelease, onDisable }) {
     const host = doc.createElement('div');
     host.id = hostId;
     host.style.cssText = 'position:fixed;right:12px;top:45%;z-index:2147483647';
@@ -185,6 +187,20 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
     langSeg.append(hansBtn, hkBtn);
     langRow.append(langLabel, langSeg);
 
+    const releaseRow = doc.createElement('div');
+    releaseRow.className = 'row';
+    const releaseLabel = doc.createElement('span');
+    releaseLabel.className = 'row-label';
+    releaseLabel.textContent = initialCopy.deepReleaseLabel;
+    const releaseBtn = doc.createElement('button');
+    releaseBtn.className = 'mini-btn';
+    releaseBtn.textContent = initialCopy.deepReleaseBtn;
+    releaseBtn.title = initialCopy.deepReleaseTitle;
+    releaseBtn.setAttribute('aria-label', initialCopy.deepReleaseTitle);
+    releaseBtn.disabled = true;
+    releaseBtn.addEventListener('click', () => onDeepRelease());
+    releaseRow.append(releaseLabel, releaseBtn);
+
     const settingsFoot = doc.createElement('div');
     settingsFoot.className = 'settings-foot';
     const disableBtn = doc.createElement('button');
@@ -196,7 +212,7 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
     verLabel.textContent = `v${VERSION}`;
     settingsFoot.append(disableBtn, verLabel);
 
-    settingsView.append(modeRow, roundsRow, langRow, settingsFoot);
+    settingsView.append(modeRow, roundsRow, langRow, releaseRow, settingsFoot);
     panel.append(capsule, settingsView);
     root.append(css, toggle, rail, panel);
     doc.body.append(host);
@@ -241,6 +257,11 @@ export function createPanelUI({ doc, hostId, onCollapse, onExpandAll, onStepRoun
         manualBtn.textContent = vm.copy.modeManual;
         roundsLabel.textContent = vm.copy.roundsLabel;
         langLabel.textContent = vm.copy.langLabel;
+        releaseLabel.textContent = vm.copy.deepReleaseLabel;
+        releaseBtn.textContent = vm.copy.deepReleaseBtn;
+        releaseBtn.title = vm.copy.deepReleaseTitle;
+        releaseBtn.setAttribute('aria-label', vm.copy.deepReleaseTitle);
+        releaseBtn.disabled = !vm.canDeepRelease;
         minusBtn.title = vm.copy.minusTitle;
         minusBtn.setAttribute('aria-label', vm.copy.minusTitle);
         plusBtn.title = vm.copy.plusTitle;
