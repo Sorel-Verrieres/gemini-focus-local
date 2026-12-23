@@ -6,7 +6,6 @@ import {
     IDLE_BACKOFF_TICKS,
     DEFAULT_KEEP_ROUNDS,
     WARMUP_MS,
-    SCROLL_THROTTLE_MS,
     SCROLL_COOLDOWN_MS,
     SCROLL_SUPPRESS_MS,
     MIN_SCROLL_DELTA_PX,
@@ -42,7 +41,8 @@ export function createController({ doc, win, onViewModel }) {
     let timer = null;
     let warmupTimer = null;
     let idleTicks = 0;
-    let lastScrollHandledAt = 0;
+    let scrollRafId = null;
+    let pendingScrollTarget = null;
     let lastScrollStepAt = 0;
     let ignoreScrollUntil = 0;
     let dragPauseUntil = 0;
@@ -322,13 +322,54 @@ export function createController({ doc, win, onViewModel }) {
         return rawTarget;
     }
 
-    function onScroll(event) {
+    function measureAnchorTop(node) {
+        if (!node || typeof node.getBoundingClientRect !== 'function') return null;
+        try {
+            const rect = node.getBoundingClientRect();
+            return typeof rect?.top === 'number' ? rect.top : null;
+        } catch (_err) {
+            return null;
+        }
+    }
+
+    function applyWindowShift(target, scrollTop, direction, now) {
+        const rounds = groupRounds(collectTopLevelMessages(doc));
+        const anchor = rounds[lastWindowStart]?.[0] ?? null;
+        const anchorTopBefore = measureAnchorTop(anchor);
+
+        ignoreScrollUntil = now + SCROLL_SUPPRESS_MS;
+        lastScrollStepAt = now;
+        if (direction === 'prev') windowOffset += 1;
+        else windowOffset = Math.max(0, windowOffset - 1);
+
+        resetIdle();
+        safeApply({ force: true });
+
+        if (anchorTopBefore !== null) {
+            const anchorTopAfter = measureAnchorTop(anchor);
+            if (anchorTopAfter !== null) {
+                const shiftPx = anchorTopAfter - anchorTopBefore;
+                if (Math.abs(shiftPx) > 0.5) {
+                    try {
+                        target.scrollTop = scrollTop + shiftPx;
+                    } catch (_err) {
+                        // Ignore read-only scroll targets.
+                    }
+                }
+            }
+        }
+        lastScrollTopByTarget.set(target, Number(target.scrollTop) || 0);
+    }
+
+    function flushScroll() {
+        scrollRafId = null;
+        const rawTarget = pendingScrollTarget;
+        pendingScrollTarget = null;
         if (stopped || !active || changed.size === 0 || doc.hidden || isUserEditing(doc)) return;
         const now = Date.now();
-        if (now < ignoreScrollUntil || now < dragPauseUntil || now - lastScrollHandledAt < SCROLL_THROTTLE_MS) return;
-        lastScrollHandledAt = now;
+        if (now < ignoreScrollUntil || now < dragPauseUntil) return;
 
-        const target = resolveScrollTarget(event?.target);
+        const target = resolveScrollTarget(rawTarget);
         if (!target) return;
 
         const scrollTop = Number(target.scrollTop) || 0;
@@ -353,29 +394,20 @@ export function createController({ doc, win, onViewModel }) {
             bottomThreshold: BOTTOM_COLLAPSE_PX,
         });
 
-        if (action === 'prev') {
-            const beforeHeight = Number(target.scrollHeight) || 0;
-            ignoreScrollUntil = now + SCROLL_SUPPRESS_MS;
-            lastScrollStepAt = now;
-            windowOffset += 1;
-            resetIdle();
-            safeApply({ force: true });
-            try {
-                const afterHeight = Number(target.scrollHeight) || 0;
-                if (afterHeight > beforeHeight) {
-                    target.scrollTop = scrollTop + (afterHeight - beforeHeight);
-                }
-            } catch (_err) {
-                // Ignore read-only scroll targets.
+        if (action === 'prev' || action === 'next') {
+            applyWindowShift(target, scrollTop, action, now);
+        }
+    }
+
+    function onScroll(event) {
+        if (stopped || !active || changed.size === 0 || doc.hidden || isUserEditing(doc)) return;
+        pendingScrollTarget = event?.target || doc;
+        if (typeof win.requestAnimationFrame === 'function') {
+            if (scrollRafId === null) {
+                scrollRafId = win.requestAnimationFrame(flushScroll);
             }
-            lastScrollTopByTarget.delete(target);
-        } else if (action === 'next') {
-            ignoreScrollUntil = now + SCROLL_SUPPRESS_MS;
-            lastScrollStepAt = now;
-            windowOffset = Math.max(0, windowOffset - 1);
-            resetIdle();
-            safeApply({ force: true });
-            lastScrollTopByTarget.delete(target);
+        } else {
+            flushScroll();
         }
     }
 
@@ -493,6 +525,10 @@ export function createController({ doc, win, onViewModel }) {
         stopped = true;
         clearTimeout(timer);
         clearTimeout(warmupTimer);
+        if (scrollRafId !== null && typeof win.cancelAnimationFrame === 'function') {
+            win.cancelAnimationFrame(scrollRafId);
+            scrollRafId = null;
+        }
         doc.removeEventListener('scroll', onScroll, { capture: true });
         doc.removeEventListener('dragenter', onDragActivity);
         doc.removeEventListener('drop', onDragActivity);

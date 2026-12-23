@@ -7,12 +7,11 @@ export const MAX_IDLE_INTERVAL_MS = 6000;
 export const IDLE_BACKOFF_TICKS = 3;
 export const DEFAULT_KEEP_ROUNDS = 2;
 export const WARMUP_MS = 600;
-export const SCROLL_THROTTLE_MS = 120;
-export const SCROLL_COOLDOWN_MS = 650;
-export const SCROLL_SUPPRESS_MS = 350;
-export const MIN_SCROLL_DELTA_PX = 16;
-export const TOP_EXPAND_PX = 120;
-export const BOTTOM_COLLAPSE_PX = 180;
+export const SCROLL_COOLDOWN_MS = 220;
+export const SCROLL_SUPPRESS_MS = 120;
+export const MIN_SCROLL_DELTA_PX = 8;
+export const TOP_EXPAND_PX = 280;
+export const BOTTOM_COLLAPSE_PX = 320;
 export const DRAG_PAUSE_MS = 2500;
 export const VERSION = '__VERSION__';
 

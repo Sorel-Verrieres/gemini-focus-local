@@ -166,7 +166,7 @@ test('domain: computeScrollAction 正确判定上滑前移与回底后移', () =
     );
     // 微小抖动（低于 minDelta）应忽略
     assert.equal(
-        computeScrollAction({ ...base, scrollTop: 80, deltaY: -8, minDelta: 16, windowStart: 2, windowOffset: 0 }),
+        computeScrollAction({ ...base, scrollTop: 80, deltaY: -4, minDelta: 8, windowStart: 2, windowOffset: 0 }),
         'none',
     );
 });

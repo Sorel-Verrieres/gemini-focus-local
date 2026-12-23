@@ -1,2 +1,2 @@
-71f18edc484ce123a0da4d78653eb7b133d73560619e86748d1cb86ff37bb9ec  gemini-focus-local.user.js
-99335a6bb5346d1de8eabaccf7e58f14d32a620aa4e0b2c035513e431a248178  gemini-focus-local.meta.js
+c2c252c8f3ede460d72b9575edb3e10db37eaa92ed050c15f660fa845793361a  gemini-focus-local.user.js
+051ecdfe05c7995e8013481c787b400b25ea5455fcac5eac3a75120f2b0f52f2  gemini-focus-local.meta.js

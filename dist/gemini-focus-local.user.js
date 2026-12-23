@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gemini Focus Local
 // @namespace    local.matrix.gemini.focus
-// @version      1.2.1
+// @version      1.2.2
 // @description  精简显示长对话中的较早内容，支持逐轮展开，轻巧安静。
 // @author       Sorel-Verrieres
 // @license      GPL-3.0-or-later
@@ -23,14 +23,13 @@
     const IDLE_BACKOFF_TICKS = 3;
     const DEFAULT_KEEP_ROUNDS = 2;
     const WARMUP_MS = 600;
-    const SCROLL_THROTTLE_MS = 120;
-    const SCROLL_COOLDOWN_MS = 650;
-    const SCROLL_SUPPRESS_MS = 350;
-    const MIN_SCROLL_DELTA_PX = 16;
-    const TOP_EXPAND_PX = 120;
-    const BOTTOM_COLLAPSE_PX = 180;
+    const SCROLL_COOLDOWN_MS = 220;
+    const SCROLL_SUPPRESS_MS = 120;
+    const MIN_SCROLL_DELTA_PX = 8;
+    const TOP_EXPAND_PX = 280;
+    const BOTTOM_COLLAPSE_PX = 320;
     const DRAG_PAUSE_MS = 2500;
-    const VERSION = '1.2.1';
+    const VERSION = '1.2.2';
 
     const I18N = {
         'zh-Hans': {
@@ -252,7 +251,8 @@
         let timer = null;
         let warmupTimer = null;
         let idleTicks = 0;
-        let lastScrollHandledAt = 0;
+        let scrollRafId = null;
+        let pendingScrollTarget = null;
         let lastScrollStepAt = 0;
         let ignoreScrollUntil = 0;
         let dragPauseUntil = 0;
@@ -532,13 +532,54 @@
             return rawTarget;
         }
 
-        function onScroll(event) {
+        function measureAnchorTop(node) {
+            if (!node || typeof node.getBoundingClientRect !== 'function') return null;
+            try {
+                const rect = node.getBoundingClientRect();
+                return typeof rect?.top === 'number' ? rect.top : null;
+            } catch (_err) {
+                return null;
+            }
+        }
+
+        function applyWindowShift(target, scrollTop, direction, now) {
+            const rounds = groupRounds(collectTopLevelMessages(doc));
+            const anchor = rounds[lastWindowStart]?.[0] ?? null;
+            const anchorTopBefore = measureAnchorTop(anchor);
+
+            ignoreScrollUntil = now + SCROLL_SUPPRESS_MS;
+            lastScrollStepAt = now;
+            if (direction === 'prev') windowOffset += 1;
+            else windowOffset = Math.max(0, windowOffset - 1);
+
+            resetIdle();
+            safeApply({ force: true });
+
+            if (anchorTopBefore !== null) {
+                const anchorTopAfter = measureAnchorTop(anchor);
+                if (anchorTopAfter !== null) {
+                    const shiftPx = anchorTopAfter - anchorTopBefore;
+                    if (Math.abs(shiftPx) > 0.5) {
+                        try {
+                            target.scrollTop = scrollTop + shiftPx;
+                        } catch (_err) {
+                            // Ignore read-only scroll targets.
+                        }
+                    }
+                }
+            }
+            lastScrollTopByTarget.set(target, Number(target.scrollTop) || 0);
+        }
+
+        function flushScroll() {
+            scrollRafId = null;
+            const rawTarget = pendingScrollTarget;
+            pendingScrollTarget = null;
             if (stopped || !active || changed.size === 0 || doc.hidden || isUserEditing(doc)) return;
             const now = Date.now();
-            if (now < ignoreScrollUntil || now < dragPauseUntil || now - lastScrollHandledAt < SCROLL_THROTTLE_MS) return;
-            lastScrollHandledAt = now;
+            if (now < ignoreScrollUntil || now < dragPauseUntil) return;
 
-            const target = resolveScrollTarget(event?.target);
+            const target = resolveScrollTarget(rawTarget);
             if (!target) return;
 
             const scrollTop = Number(target.scrollTop) || 0;
@@ -563,29 +604,20 @@
                 bottomThreshold: BOTTOM_COLLAPSE_PX,
             });
 
-            if (action === 'prev') {
-                const beforeHeight = Number(target.scrollHeight) || 0;
-                ignoreScrollUntil = now + SCROLL_SUPPRESS_MS;
-                lastScrollStepAt = now;
-                windowOffset += 1;
-                resetIdle();
-                safeApply({ force: true });
-                try {
-                    const afterHeight = Number(target.scrollHeight) || 0;
-                    if (afterHeight > beforeHeight) {
-                        target.scrollTop = scrollTop + (afterHeight - beforeHeight);
-                    }
-                } catch (_err) {
-                    // Ignore read-only scroll targets.
+            if (action === 'prev' || action === 'next') {
+                applyWindowShift(target, scrollTop, action, now);
+            }
+        }
+
+        function onScroll(event) {
+            if (stopped || !active || changed.size === 0 || doc.hidden || isUserEditing(doc)) return;
+            pendingScrollTarget = event?.target || doc;
+            if (typeof win.requestAnimationFrame === 'function') {
+                if (scrollRafId === null) {
+                    scrollRafId = win.requestAnimationFrame(flushScroll);
                 }
-                lastScrollTopByTarget.delete(target);
-            } else if (action === 'next') {
-                ignoreScrollUntil = now + SCROLL_SUPPRESS_MS;
-                lastScrollStepAt = now;
-                windowOffset = Math.max(0, windowOffset - 1);
-                resetIdle();
-                safeApply({ force: true });
-                lastScrollTopByTarget.delete(target);
+            } else {
+                flushScroll();
             }
         }
 
@@ -703,6 +735,10 @@
             stopped = true;
             clearTimeout(timer);
             clearTimeout(warmupTimer);
+            if (scrollRafId !== null && typeof win.cancelAnimationFrame === 'function') {
+                win.cancelAnimationFrame(scrollRafId);
+                scrollRafId = null;
+            }
             doc.removeEventListener('scroll', onScroll, { capture: true });
             doc.removeEventListener('dragenter', onDragActivity);
             doc.removeEventListener('drop', onDragActivity);

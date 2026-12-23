@@ -50,6 +50,10 @@ function createDomHarness({
             this.scrollTop = 0;
             this.scrollHeight = 2000;
             this.clientHeight = 800;
+            this.rectTop = 0;
+        }
+        getBoundingClientRect() {
+            return { top: this.rectTop };
         }
         get firstChild() {
             return this.children[0] ?? null;
@@ -373,18 +377,15 @@ test('运行时：滑动窗口——上滑显示上一轮并隐藏下方多余�
     assert.equal(h.nodes[4].getAttribute(TOKEN), null);
     assert.equal(h.nodes[6].getAttribute(TOKEN), 'hidden');
 
-    // 滑回底部附近：若还在抑制窗口内（350ms）不应被立刻拉回
-    h.advanceTime(100);
+    // 滑回底部附近：若还在抑制窗口内（120ms）不应被立刻拉回
+    h.advanceTime(60);
     h.scrollingElement.scrollTop = 1150;
     h.emitDocEvent('scroll', { target: h.document });
     assert.equal(h.nodes[2].getAttribute(TOKEN), null);
     assert.equal(h.nodes[6].getAttribute(TOKEN), 'hidden');
 
-    // 冷却结束后重新建立基准并滑回底部附近：窗口后移回第 3–4 轮
-    h.advanceTime(700);
-    h.scrollingElement.scrollTop = 600;
-    h.emitDocEvent('scroll', { target: h.document });
-    h.advanceTime(700);
+    // 冷却结束后滑回底部附近：窗口后移回第 3–4 轮（无需额外的预热滚动事件）
+    h.advanceTime(300);
     h.scrollingElement.scrollTop = 1150;
     h.emitDocEvent('scroll', { target: h.document });
     assert.equal(h.nodes[0].getAttribute(TOKEN), 'hidden');
